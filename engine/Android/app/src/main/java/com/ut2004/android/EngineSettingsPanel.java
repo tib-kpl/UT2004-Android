@@ -119,6 +119,12 @@ final class EngineSettingsPanel extends ContextWrapper {
                 "Official menu: UT2004's own, made for a mouse (the cursor moves with the stick). "
                         + "Console menu: big entries, D-pad and A/B buttons or touch, no cursor; it takes the place of the official menu "
                         + "each time that one opens (Start during a match, or at launch)."));
+        menu.choice(text("Intro du jeu au démarrage", "Game intro at start"),
+                new String[]{text("Passer", "Skip"), text("Jouer", "Play")},
+                prefs.getBoolean(GameActivity.PREF_SKIP_INTRO, true) ? 0 : 1, 0,
+                index -> prefs.edit().putBoolean(GameActivity.PREF_SKIP_INTRO, index == 0).apply());
+        menu.note(text("Le logo Nvidia et le film d'intro rallongent le démarrage. Prend effet au prochain lancement.",
+                "The Nvidia logo and the intro film lengthen the start. Applies at the next launch."));
         menu.section(text("Langue du jeu", "Game language"));
         final java.util.List<String> codes = GameLanguage.available(root);
         final String[] names = new String[codes.size() + 1];

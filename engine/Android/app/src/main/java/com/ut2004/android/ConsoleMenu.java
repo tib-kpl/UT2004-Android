@@ -90,6 +90,7 @@ final class ConsoleMenu extends Dialog {
     /** One line of the menu: what a tap or A does, and what left and right do. */
     private static final class Row {
         View view;
+        ImageView emblem;
         Runnable click, left, right;
     }
 
@@ -100,7 +101,8 @@ final class ConsoleMenu extends Dialog {
     private final List<Row> rows = new ArrayList<Row>();
     private LinearLayout list;
     private ScrollView scroll;
-    private ImageView shotView;
+    private ImageView shotView, shotBack, previewView;
+    private TextView previewName;
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private int shotTries;
     private TextView title, hint;
@@ -142,7 +144,7 @@ final class ConsoleMenu extends Dialog {
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN | WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         WindowManager.LayoutParams a = window.getAttributes();
-        a.dimAmount = 0.45f;
+        a.dimAmount = 0.2f;
         a.windowAnimations = 0;
         // The game behind the menu, blurred and dimmed (Android 12 and later; elsewhere it is only dimmed).
         if (android.os.Build.VERSION.SDK_INT >= 31) {
@@ -152,66 +154,108 @@ final class ConsoleMenu extends Dialog {
         window.setAttributes(a);
 
         FrameLayout frame = new FrameLayout(activity);
-        frame.setFitsSystemWindows(true);
 
-        // The picture of the chosen map, blurred, behind the panel (Android 12 and later blurs it).
-        shotView = new ImageView(activity);
-        shotView.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        shotView.setAlpha(0.85f);
-        if (android.os.Build.VERSION.SDK_INT >= 31) {
-            shotView.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(18f, 18f, android.graphics.Shader.TileMode.CLAMP));
-        }
+        // The picture of the chosen map fills the screen (blurred on Android 12 and later) ...
+        shotBack = backdropView();
+        shotView = backdropView();
+        frame.addView(shotBack, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         frame.addView(shotView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        LinearLayout panel = new LinearLayout(activity);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(PANEL);
-        bg.setStroke(dp(2), GOLD);
-        bg.setCornerRadius(dp(10));
-        panel.setBackground(bg);
-        panel.setPadding(dp(26), dp(16), dp(26), dp(12));
-        int width = Math.min(dp(640), activity.getResources().getDisplayMetrics().widthPixels - dp(40));
-        frame.addView(panel, new FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        // ... under a translucent steel-blue veil, darker on the menu's side so the text always reads.
+        View veil = new View(activity);
+        veil.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0xF0081530, 0xDD0C2248, 0x8C123A70}));
+        frame.addView(veil, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        TextView brand = new TextView(activity);
-        brand.setText("UNREAL TOURNAMENT 2004");
-        brand.setTextColor(GOLD);
-        brand.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
-        brand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
-        brand.setGravity(Gravity.CENTER);
-        panel.addView(brand);
+        LinearLayout content = new LinearLayout(activity);
+        content.setOrientation(LinearLayout.HORIZONTAL);
+        content.setPadding(dp(36), dp(14), dp(30), dp(12));
+        frame.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Left: the game's logo, the screen's name, the entries, the hint.
+        LinearLayout left = new LinearLayout(activity);
+        left.setOrientation(LinearLayout.VERTICAL);
+        content.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.62f));
+
+        ImageView logo = new ImageView(activity);
+        logo.setImageResource(R.drawable.menu_logo_ut2004);
+        logo.setAdjustViewBounds(true);
+        logo.setScaleType(ImageView.ScaleType.FIT_START);
+        left.addView(logo, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(86)));
 
         title = new TextView(activity);
-        title.setTextColor(MUTED);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        title.setGravity(Gravity.CENTER);
-        title.setPadding(0, dp(2), 0, dp(8));
-        panel.addView(title);
+        title.setTextColor(GOLD);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        title.setLetterSpacing(0.12f);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        title.setPadding(0, dp(2), 0, dp(4));
+        left.addView(title);
 
-        // As tall as its rows, up to what the screen leaves under the title and above the hint.
-        final int maxHeight = activity.getResources().getDisplayMetrics().heightPixels - dp(150);
-        scroll = new ScrollView(activity) {
-            @Override protected void onMeasure(int widthSpec, int heightSpec) {
-                super.onMeasure(widthSpec, View.MeasureSpec.makeMeasureSpec(maxHeight, View.MeasureSpec.AT_MOST));
-            }
-        };
+        scroll = new ScrollView(activity);
+        scroll.setVerticalScrollBarEnabled(false);
         list = new LinearLayout(activity);
         list.setOrientation(LinearLayout.VERTICAL);
         list.setDefaultFocusHighlightEnabled(false);
+        list.setClipChildren(false);
+        scroll.setClipChildren(false);
+        scroll.setClipToPadding(false);
         scroll.setDefaultFocusHighlightEnabled(false);
         scroll.addView(list, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        panel.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        left.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         hint = new TextView(activity);
         hint.setTextColor(MUTED);
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        hint.setGravity(Gravity.CENTER);
-        hint.setPadding(0, dp(8), 0, 0);
-        panel.addView(hint);
+        hint.setPadding(0, dp(6), 0, 0);
+        left.addView(hint);
+
+        // Right: the map's picture, sharp, with its name, on the match screens.
+        LinearLayout right = new LinearLayout(activity);
+        right.setOrientation(LinearLayout.VERTICAL);
+        right.setGravity(Gravity.CENTER);
+        right.setPadding(dp(26), 0, 0, 0);
+        content.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.38f));
+
+        previewView = new ImageView(activity);
+        previewView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        GradientDrawable frameShape = new GradientDrawable();
+        frameShape.setColor(0x33000000);
+        frameShape.setStroke(dp(2), GOLD);
+        frameShape.setCornerRadius(dp(6));
+        previewView.setBackground(frameShape);
+        previewView.setClipToOutline(true);
+        previewView.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(6));
+            }
+        });
+        right.addView(previewView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(128)));
+
+        previewName = new TextView(activity);
+        previewName.setTextColor(INK);
+        previewName.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        previewName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        previewName.setGravity(Gravity.CENTER);
+        previewName.setPadding(0, dp(8), 0, 0);
+        right.addView(previewName);
+
+        // The touch way to the app's menu, where the official menu comes back: the screen's own gear is under this window.
+        TextView gear = new TextView(activity);
+        gear.setText("⚙");
+        gear.setTextColor(0xCCFFFFFF);
+        gear.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
+        gear.setGravity(Gravity.CENTER);
+        gear.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { dismiss(); host.openAndroidSettings(); }
+        });
+        FrameLayout.LayoutParams gearParams = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.TOP | Gravity.END);
+        gearParams.topMargin = dp(10);
+        gearParams.rightMargin = dp(14);
+        frame.addView(gear, gearParams);
 
         setContentView(frame);
         show(Screen.MAIN);
+        ui.postDelayed(rotateBackdrop, BACKDROP_MS);
         // Out of touch mode from the start: otherwise Android spends the first key a pad sends on leaving it.
         frame.post(new Runnable() {
             @Override public void run() { if (!rows.isEmpty()) rows.get(0).view.requestFocusFromTouch(); }
@@ -220,7 +264,14 @@ final class ConsoleMenu extends Dialog {
 
     // ---- screens --------------------------------------------------------------------------------
 
+    // Where the selection was on each screen, so Back returns to the entry the player came from.
+    private final int[] lastSelected = new int[Screen.values().length];
+    private boolean backing;
+
     private void show(Screen s) {
+        lastSelected[screen.ordinal()] = selected;
+        int restore = backing ? lastSelected[s.ordinal()] : 0;
+        backing = false;
         screen = s;
         rows.clear();
         list.removeAllViews();
@@ -235,39 +286,38 @@ final class ConsoleMenu extends Dialog {
             case PLAYER: buildPlayer(); break;
             case AUDIO: buildSettingsPage(text("AUDIO", "AUDIO"),
                     new GameSettings.Setting[]{GameSettings.MUSIC, GameSettings.SOUND, GameSettings.AMBIENT, GameSettings.ANNOUNCER}); break;
-            case VIDEO: buildSettingsPage(text("VIDÉO", "VIDEO"),
+            case VIDEO: buildSettingsPage(text("AFFICHAGE", "DISPLAY"),
                     new GameSettings.Setting[]{GameSettings.BRIGHTNESS, GameSettings.TEXTURES, GameSettings.ANISOTROPY,
                         GameSettings.DECALS, GameSettings.CORONAS, GameSettings.PROJECTORS, GameSettings.WEATHER}); break;
             case GAME: buildSettingsPage(text("JEU", "GAME"),
                     new GameSettings.Setting[]{GameSettings.FOV, GameSettings.HUD_SCALE, GameSettings.GORE}); break;
         }
-        select(0);
+        select(Math.min(restore, rows.size() - 1));
         updateShot();
     }
 
     private void buildMain() {
-        title.setText(inMatch ? text("PAUSE", "PAUSED") : text("MENU PRINCIPAL", "MAIN MENU"));
-        if (inMatch) {
-            entry(text("Reprendre la partie", "Resume the match"), true, new Runnable() {
-                @Override public void run() { host.resume(); dismiss(); }
+        title.setText(inMatch ? text("PARTIE EN COURS", "MATCH IN PROGRESS") : text("MENU PRINCIPAL", "MAIN MENU"));
+        hint.setText(inMatch ? text("Croix : choisir   A : valider   B : reprendre la partie", "D-pad: choose   A: select   B: resume the match")
+                : text("Croix : choisir   A : valider", "D-pad: choose   A: select"));
+        if (!inMatch) {
+            entry(text("Solo", "Single Player"), false, new Runnable() {
+                @Override public void run() { host.showOfficialMenuOnce(); dismiss(); }
+            });
+            entry(text("Rejoindre une partie", "Join Game"), false, new Runnable() {
+                @Override public void run() { show(Screen.JOIN); }
+            });
+            entry(text("Héberger une partie", "Host Game"), false, new Runnable() {
+                @Override public void run() { show(Screen.HOST); }
+            });
+            entry(text("Action immédiate", "Instant Action"), false, new Runnable() {
+                @Override public void run() { show(Screen.QUICK); }
+            });
+            entry(text("Communauté", "Community"), false, new Runnable() {
+                @Override public void run() { host.showOfficialMenuOnce(); dismiss(); }
             });
         }
-        entry(text("Partie rapide", "Quick match"), !inMatch, new Runnable() {
-            @Override public void run() { show(Screen.QUICK); }
-        });
-        entry(text("Héberger une partie", "Host a match"), false, new Runnable() {
-            @Override public void run() { show(Screen.HOST); }
-        });
-        entry(text("Rejoindre une partie", "Join a match"), false, new Runnable() {
-            @Override public void run() { show(Screen.JOIN); }
-        });
-        entry(text("Solo (campagne)", "Solo (ladder)"), false, new Runnable() {
-            @Override public void run() { host.showOfficialMenuOnce(); dismiss(); }
-        });
-        entry(text("Communauté", "Community"), false, new Runnable() {
-            @Override public void run() { host.showOfficialMenuOnce(); dismiss(); }
-        });
-        entry(text("Paramètres du jeu", "Game settings"), false, new Runnable() {
+        entry(text("Paramètres", "Settings"), false, new Runnable() {
             @Override public void run() { show(Screen.SETTINGS); }
         });
         if (inMatch) {
@@ -275,20 +325,14 @@ final class ConsoleMenu extends Dialog {
                 @Override public void run() { host.exec("disconnect"); dismiss(); }
             });
         }
-        entry(text("Réglages de l'appli", "App settings"), false, new Runnable() {
-            @Override public void run() { dismiss(); host.openAndroidSettings(); }
-        });
-        entry(text("Menu officiel du jeu", "Official game menu"), false, new Runnable() {
-            @Override public void run() { host.useOfficialMenu(); dismiss(); }
-        });
-        entry(text("Quitter le jeu", "Quit the game"), false, new Runnable() {
+        entry(text("Quitter UT2004", "Quit UT2004"), false, new Runnable() {
             @Override public void run() { dismiss(); host.quitGame(); }
         });
     }
 
     /** Quick match (a local game against bots) or hosted match (also a server others join). */
     private void buildMatch(final boolean hosted) {
-        title.setText(hosted ? text("HÉBERGER UNE PARTIE", "HOST A MATCH") : text("PARTIE RAPIDE", "QUICK MATCH"));
+        title.setText(hosted ? text("HÉBERGER UNE PARTIE", "HOST GAME") : text("ACTION IMMÉDIATE", "INSTANT ACTION"));
         hint.setText(text("Gauche / droite : changer   A : valider   B : retour", "Left / right: change   A: select   B: back"));
         String[] typeNames = new String[TYPES.length];
         for (int i = 0; i < TYPES.length; i++) typeNames[i] = french ? TYPES[i][0] : TYPES[i][1];
@@ -319,11 +363,10 @@ final class ConsoleMenu extends Dialog {
         }
         entry(hosted ? text("Héberger la partie", "Host the match") : text("Lancer la partie", "Start the match"), true,
                 new Runnable() { @Override public void run() { startMatch(hosted); } });
-        entry(text("Retour", "Back"), false, new Runnable() { @Override public void run() { show(Screen.MAIN); } });
     }
 
     private void buildJoin() {
-        title.setText(text("REJOINDRE UNE PARTIE", "JOIN A MATCH"));
+        title.setText(text("REJOINDRE UNE PARTIE", "JOIN GAME"));
         hint.setText(text("A : choisir ou saisir   B : retour", "A: pick or type   B: back"));
         textRow(text("Adresse du serveur", "Server address"), PREF_ADDRESS, text("(ex. 192.168.1.20:7777)", "(e.g. 192.168.1.20:7777)"), true);
         textRow(text("Mot de passe", "Password"), PREF_PASSWORD, text("(aucun)", "(none)"), false);
@@ -333,22 +376,14 @@ final class ConsoleMenu extends Dialog {
         for (final String address : recentAddresses()) {
             entry(address, false, new Runnable() { @Override public void run() { join(address); } });
         }
-        entry(text("Navigateur de serveurs (menu officiel)", "Server browser (official menu)"), false, new Runnable() {
-            @Override public void run() { host.showOfficialMenuOnce(); dismiss(); }
-        });
-        entry(text("Retour", "Back"), false, new Runnable() { @Override public void run() { show(Screen.MAIN); } });
     }
 
     private void buildSettings() {
-        title.setText(text("PARAMÈTRES DU JEU", "GAME SETTINGS"));
+        title.setText(text("PARAMÈTRES", "SETTINGS"));
         entry(text("Joueur", "Player"), false, new Runnable() { @Override public void run() { show(Screen.PLAYER); } });
+        entry(text("Affichage", "Display"), false, new Runnable() { @Override public void run() { show(Screen.VIDEO); } });
         entry(text("Audio", "Audio"), false, new Runnable() { @Override public void run() { show(Screen.AUDIO); } });
-        entry(text("Vidéo", "Video"), false, new Runnable() { @Override public void run() { show(Screen.VIDEO); } });
         entry(text("Jeu", "Game"), false, new Runnable() { @Override public void run() { show(Screen.GAME); } });
-        entry(text("Commandes et gyroscope (réglages de l'appli)", "Controls and gyro (app settings)"), false, new Runnable() {
-            @Override public void run() { dismiss(); host.openAndroidSettings(); }
-        });
-        entry(text("Retour", "Back"), false, new Runnable() { @Override public void run() { show(Screen.MAIN); } });
     }
 
     private void buildPlayer() {
@@ -356,7 +391,6 @@ final class ConsoleMenu extends Dialog {
         textRow(text("Nom du joueur", "Player name"), GameSettings.PREF_PLAYER_NAME, text("(par défaut)", "(default)"), true);
         buildSettingsRows(new GameSettings.Setting[]{GameSettings.FOV});
         hint.setText(text("A : saisir   B : retour   Le nom s'applique à la prochaine partie.", "A: type   B: back   The name applies to the next match."));
-        entry(text("Retour", "Back"), false, new Runnable() { @Override public void run() { show(Screen.SETTINGS); } });
     }
 
     private void buildSettingsPage(String name, GameSettings.Setting[] settings) {
@@ -364,7 +398,6 @@ final class ConsoleMenu extends Dialog {
         buildSettingsRows(settings);
         hint.setText(text("Gauche / droite : changer   B : retour   Certains réglages s'appliquent à la prochaine carte.",
                 "Left / right: change   B: back   Some settings apply on the next map."));
-        entry(text("Retour", "Back"), false, new Runnable() { @Override public void run() { show(Screen.SETTINGS); } });
     }
 
     private void buildSettingsRows(GameSettings.Setting[] settings) {
@@ -385,26 +418,109 @@ final class ConsoleMenu extends Dialog {
     /** Shows the picture of the chosen map behind the menu: from the cache, or asked of the engine and picked up. */
     private void updateShot() {
         ui.removeCallbacks(shotPoll);
-        shotView.setImageDrawable(null);
-        if ((screen != Screen.QUICK && screen != Screen.HOST) || maps.isEmpty()) return;
-        String name = maps.get(Math.max(0, Math.min(maps.size() - 1, map)));
-        // The engine reads the picture from the map's own LevelSummary.
-        String texture = "summary:" + name;
-        File file = MapShots.cacheFile(activity, name);
+        boolean match = (screen == Screen.QUICK || screen == Screen.HOST) && !maps.isEmpty();
+        previewView.setImageDrawable(null);
+        previewView.setVisibility(match ? View.VISIBLE : View.GONE);
+        previewName.setVisibility(match ? View.VISIBLE : View.GONE);
+        // On a match screen the picture follows the chosen map; elsewhere it is the current backdrop (see rotateBackdrop).
+        if (!match && shotName != null && backdropShown) return;
+        shotName = backdropMap(match);
+        if (shotName == null) return;
+        if (match) previewName.setText(prettyNames(java.util.Collections.singletonList(shotName))[0]);
+        requestShot();
+    }
+
+    private boolean backdropShown;
+
+    private void requestShot() {
+        File file = MapShots.cacheFile(activity, shotName);
         if (!file.isFile()) {
-            try { GameActivity.nativeExportTexture(texture, file.getAbsolutePath()); } catch (Throwable t) { return; }
+            // The engine reads the picture from the map's own LevelSummary.
+            try { GameActivity.nativeExportTexture("summary:" + shotName, file.getAbsolutePath()); } catch (Throwable t) { return; }
         }
         shotTries = 0;
         shotPoll.run();
     }
 
+    private ImageView backdropView() {
+        ImageView v = new ImageView(activity);
+        v.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        v.setAlpha(0f);
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            v.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(14f, 14f, android.graphics.Shader.TileMode.CLAMP));
+        }
+        return v;
+    }
+
+    /** Shows a picture by fading it in over the current one (about a second and a half: gentle, not a flash). */
+    private void setBackdrop(Bitmap bitmap) {
+        final ImageView in = shotBack, out = shotView;
+        in.setImageBitmap(bitmap);
+        in.animate().cancel();
+        out.animate().cancel();
+        in.setAlpha(0f);
+        in.animate().alpha(1f).setDuration(1500L).start();
+        out.animate().alpha(0f).setDuration(1500L).start();
+        shotView = in;
+        shotBack = out;
+        backdropShown = true;
+    }
+
+    private List<String> allMaps;
+
+    /** Every playable map of the game folder, for the changing backdrop. */
+    private List<String> playableMaps() {
+        if (allMaps != null) return allMaps;
+        List<String> out = new ArrayList<String>();
+        String[] names = new File(host.gameRoot(), "Maps").list();
+        if (names != null) {
+            for (String n : names) {
+                String l = n.toLowerCase(Locale.ROOT);
+                if (l.endsWith(".ut2") && (l.startsWith("dm-") || l.startsWith("ctf-") || l.startsWith("br-")
+                        || l.startsWith("dom-") || l.startsWith("as-") || l.startsWith("ons-")))
+                    out.add(n.substring(0, n.length() - 4));
+            }
+        }
+        return allMaps = out;
+    }
+
+    private static final long BACKDROP_MS = 12000L;
+    private final java.util.Random random = new java.util.Random();
+
+    /** Every so often, away from the match screens, another map's picture fades in behind the menu. */
+    private final Runnable rotateBackdrop = new Runnable() {
+        @Override public void run() {
+            ui.postDelayed(this, BACKDROP_MS);
+            if (screen == Screen.QUICK || screen == Screen.HOST) return;
+            List<String> all = playableMaps();
+            if (all.size() < 2) return;
+            String next;
+            do { next = all.get(random.nextInt(all.size())); } while (next.equals(shotName));
+            shotName = next;
+            requestShot();
+        }
+    };
+
+    private String shotName;
+
+    private String backdropMap(boolean match) {
+        if (match) return maps.get(Math.max(0, Math.min(maps.size() - 1, map)));
+        String last = host.prefs().getString(PREF_MAP, null);
+        if (last != null && new File(new File(host.gameRoot(), "Maps"), last + ".ut2").isFile()) return last;
+        return maps.isEmpty() ? null : maps.get(0);
+    }
+
     private final Runnable shotPoll = new Runnable() {
         @Override public void run() {
-            if (maps.isEmpty()) return;
-            File file = MapShots.cacheFile(activity, maps.get(Math.max(0, Math.min(maps.size() - 1, map))));
+            if (shotName == null) return;
+            File file = MapShots.cacheFile(activity, shotName);
             if (file.isFile() && file.length() > 54) {
                 Bitmap bitmap = BitmapFactory.decodeFile(file.getAbsolutePath());
-                if (bitmap != null) { shotView.setImageBitmap(bitmap); return; }
+                if (bitmap != null) {
+                    setBackdrop(bitmap);
+                    if (previewView.getVisibility() == View.VISIBLE) previewView.setImageBitmap(bitmap);
+                    return;
+                }
             }
             // The engine writes it on its next tick: look again a few times.
             if (++shotTries < 60) ui.postDelayed(this, 250L);
@@ -516,7 +632,7 @@ final class ConsoleMenu extends Dialog {
         on.setStroke(dp(2), GOLD);
         on.setCornerRadius(dp(6));
         GradientDrawable idle = new GradientDrawable();
-        idle.setColor(0xFF152847);
+        idle.setColor(0x80102A52);
         idle.setCornerRadius(dp(6));
         s.addState(new int[]{android.R.attr.state_selected}, on);
         s.addState(new int[]{android.R.attr.state_pressed}, on);
@@ -530,10 +646,23 @@ final class ConsoleMenu extends Dialog {
         v.setOrientation(LinearLayout.HORIZONTAL);
         v.setGravity(Gravity.CENTER_VERTICAL);
         v.setBackground(plate());
-        v.setPadding(dp(18), 0, dp(18), 0);
+        v.setPadding(dp(8), 0, dp(18), 0);
+        v.setClipChildren(false);
         v.setDefaultFocusHighlightEnabled(false);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-        lp.topMargin = dp(6);
+        // The game's emblem, which turns on the selected row (the slot is kept on the others so the text never moves).
+        ImageView emblem = new ImageView(activity);
+        emblem.setImageResource(R.drawable.ic_launcher_foreground);
+        emblem.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        emblem.setCameraDistance(dp(900) * 1f);
+        emblem.setVisibility(View.INVISIBLE);
+        emblem.setScaleX(1.5f);
+        emblem.setScaleY(1.5f);
+        LinearLayout.LayoutParams emblemParams = new LinearLayout.LayoutParams(dp(44), dp(44));
+        emblemParams.rightMargin = dp(34);
+        v.addView(emblem, emblemParams);
+        r.emblem = emblem;
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
+        lp.topMargin = dp(5);
         list.addView(v, lp);
         r.view = v;
         v.setOnClickListener(new View.OnClickListener() {
@@ -550,7 +679,8 @@ final class ConsoleMenu extends Dialog {
         TextView t = new TextView(activity);
         t.setText(s);
         t.setTextColor(color);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        t.setMaxLines(2);
         t.setTypeface(Typeface.create("sans-serif-medium", bold ? Typeface.BOLD : Typeface.NORMAL));
         return t;
     }
@@ -574,7 +704,8 @@ final class ConsoleMenu extends Dialog {
         left.setPadding(dp(12), dp(8), dp(12), dp(8));
         right.setPadding(dp(12), dp(8), dp(12), dp(8));
         v.addView(left);
-        v.addView(value, new LinearLayout.LayoutParams(dp(210), ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (android.os.Build.VERSION.SDK_INT >= 26) value.setAutoSizeTextTypeUniformWithConfiguration(10, 17, 1, TypedValue.COMPLEX_UNIT_SP);
+        v.addView(value, new LinearLayout.LayoutParams(dp(150), ViewGroup.LayoutParams.WRAP_CONTENT));
         v.addView(right);
         final Runnable previous = new Runnable() {
             @Override public void run() {
@@ -610,7 +741,7 @@ final class ConsoleMenu extends Dialog {
         value.setGravity(Gravity.END);
         value.setSingleLine(true);
         value.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        v.addView(value, new LinearLayout.LayoutParams(dp(300), ViewGroup.LayoutParams.WRAP_CONTENT));
+        v.addView(value, new LinearLayout.LayoutParams(dp(170), ViewGroup.LayoutParams.WRAP_CONTENT));
         refreshText(value, pref, empty);
         r.click = new Runnable() {
             @Override public void run() {
@@ -650,7 +781,12 @@ final class ConsoleMenu extends Dialog {
     private void select(int i) {
         if (rows.isEmpty()) return;
         selected = Math.max(0, Math.min(rows.size() - 1, i));
-        for (int k = 0; k < rows.size(); k++) rows.get(k).view.setSelected(k == selected);
+        for (int k = 0; k < rows.size(); k++) {
+            Row row = rows.get(k);
+            row.view.setSelected(k == selected);
+            row.emblem.setVisibility(k == selected ? View.VISIBLE : View.INVISIBLE);
+        }
+        spinEmblem(rows.get(selected).emblem);
         final View v = rows.get(selected).view;
         scroll.post(new Runnable() {
             @Override public void run() {
@@ -662,9 +798,31 @@ final class ConsoleMenu extends Dialog {
         });
     }
 
+    private android.animation.ObjectAnimator spin;
+
+    /** Turns the emblem about its vertical axis, forever, on the selected row only. */
+    private void spinEmblem(ImageView emblem) {
+        if (spin != null) spin.cancel();
+        for (Row row : rows) row.emblem.setRotationY(0f);
+        spin = android.animation.ObjectAnimator.ofFloat(emblem, View.ROTATION_Y, 0f, 360f);
+        spin.setDuration(2400L);
+        spin.setInterpolator(new android.view.animation.LinearInterpolator());
+        spin.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        spin.start();
+    }
+
+    @Override public void dismiss() {
+        if (spin != null) spin.cancel();
+        ui.removeCallbacks(shotPoll);
+        ui.removeCallbacks(rotateBackdrop);
+        super.dismiss();
+    }
+
     private void back() {
+        backing = true;
         switch (screen) {
             case MAIN:
+                backing = false;
                 if (inMatch) { host.resume(); dismiss(); }
                 break;
             case PLAYER: case AUDIO: case VIDEO: case GAME: show(Screen.SETTINGS); break;
@@ -709,12 +867,19 @@ final class ConsoleMenu extends Dialog {
                 return true;
             case KeyEvent.KEYCODE_BUTTON_START:
             case KeyEvent.KEYCODE_BUTTON_SELECT:
+                if (code == KeyEvent.KEYCODE_BUTTON_START) startHeld = down; else selectHeld = down;
+                if (down && startHeld && selectHeld) {
+                    startHeld = selectHeld = false;
+                    dismiss();
+                    host.openAndroidSettings();
+                }
                 return true;
             default:
                 return super.dispatchKeyEvent(event);
         }
     }
 
+    private boolean startHeld, selectHeld;
     private int axisDirection;
     private long lastAxis;
 

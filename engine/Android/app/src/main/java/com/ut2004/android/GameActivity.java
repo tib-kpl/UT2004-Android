@@ -131,6 +131,9 @@ public class GameActivity extends SDLActivity {
             BTN_NEXTWEAPON = 4, BTN_MENU = 5;
 
     private Ut2004TouchOverlayView touchOverlay;
+    /** Start on the game's NoIntro map (the menu at once) instead of the logo and the intro film. */
+    static final String PREF_SKIP_INTRO = "skipIntro";
+
     private GyroAim gyro;
     private FpsOverlay fpsOverlay;
     private SettingsChord chord;
@@ -209,7 +212,11 @@ public class GameActivity extends SDLActivity {
     private final Handler consolePoll = new Handler(Looper.getMainLooper());
     private final Runnable consoleTick = new Runnable() {
         @Override public void run() {
-            pollConsoleMenu();
+            try {
+                pollConsoleMenu();
+            } catch (Throwable t) {
+                Log.e(TAG, "console menu poll failed", t);
+            }
             consolePoll.postDelayed(this, 200L);
         }
     };
@@ -481,6 +488,9 @@ public class GameActivity extends SDLActivity {
         kept.addAll(GameSettings.launchArguments(launcher, GameSettings.ALL));
         String playerName = GameSettings.playerNameArgument(launcher);
         if (playerName != null) kept.add(playerName);
+        // The game opens on the Nvidia logo and its intro film; its NoIntro map goes straight to the menu.
+        if (launcher.getBoolean(PREF_SKIP_INTRO, true) && new File(dataRootDir, "Maps/NoIntro.ut2").isFile())
+            kept.add("-ini:System:[URL]:LocalMap=NoIntro.ut2");
         kept.add("CPUSPEED=3000");
         String[] parts = extra == null || extra.trim().isEmpty() ? new String[0] : extra.trim().split("\\s+");
         String[] out = new String[parts.length + kept.size()];
