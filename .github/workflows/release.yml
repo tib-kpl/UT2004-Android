@@ -1,6 +1,6 @@
 name: Release APK
 
-# Chaque push sur main publie une release GitHub avec l'APK (version 0.1.<numero du build>).
+# Chaque push sur main publie une release GitHub avec l'APK (version = numero du build).
 # Lancement manuel possible (Actions > Release APK > Run workflow) ; depuis une autre branche,
 # rien n'est publie (APK disponible en artefact).
 # Mesa et le runtime Linux sont construits nativement sur des runners arm64 (gratuits pour
@@ -107,10 +107,10 @@ jobs:
 
       - name: Version
         run: |
-          NAME="0.1.${GITHUB_RUN_NUMBER}"
+          NAME="${GITHUB_RUN_NUMBER}"
           echo "OPENUT2004_VERSION_NAME=$NAME" >> "$GITHUB_ENV"
           echo "OPENUT2004_VERSION_CODE=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
-          echo "RELEASE_TAG=v$NAME" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=$NAME" >> "$GITHUB_ENV"
           echo "APK_NAME=UT2004-$NAME.apk" >> "$GITHUB_ENV"
 
       - name: Compilation
@@ -135,7 +135,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Unreal Tournament 2004 ${{ env.OPENUT2004_VERSION_NAME }}
+          name: Unreal Tournament 2004 - build ${{ env.OPENUT2004_VERSION_NAME }}
           target_commitish: ${{ github.sha }}
           files: |
             android/${{ env.APK_NAME }}
