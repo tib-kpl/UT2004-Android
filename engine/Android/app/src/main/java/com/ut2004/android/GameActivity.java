@@ -243,6 +243,7 @@ public class GameActivity extends SDLActivity {
                 launcherPrefs().edit().putBoolean(ConsoleMenu.PREF_ENABLED, false).apply();
                 consoleSuppressed = true;
             }
+            @Override public void showOfficialMenuOnce() { consoleSuppressed = true; }
             @Override public void quitGame() { nativeSendQuit(); }
             @Override public File gameRoot() { return dataRootDir; }
             @Override public android.content.SharedPreferences prefs() { return launcherPrefs(); }
@@ -471,14 +472,18 @@ public class GameActivity extends SDLActivity {
         String language = GameLanguage.argument(GameLanguage.effective(
                 getSharedPreferences(MainActivity.PREFS, MODE_MULTI_PROCESS), GameLanguage.available(dataRootDir)));
         Log.i(TAG, "game language: " + language);
-        if (extra == null || extra.trim().isEmpty()) {
-            return new String[] { language, "CPUSPEED=3000" };
-        }
-        String[] parts = extra.trim().split("\\s+");
-        String[] out = new String[parts.length + 2];
+        // The options kept by the console menu and the player's name go back to the engine at every start.
+        java.util.List<String> kept = new java.util.ArrayList<String>();
+        kept.add(language);
+        android.content.SharedPreferences launcher = getSharedPreferences(MainActivity.PREFS, MODE_MULTI_PROCESS);
+        kept.addAll(GameSettings.launchArguments(launcher, GameSettings.ALL));
+        String playerName = GameSettings.playerNameArgument(launcher);
+        if (playerName != null) kept.add(playerName);
+        kept.add("CPUSPEED=3000");
+        String[] parts = extra == null || extra.trim().isEmpty() ? new String[0] : extra.trim().split("\\s+");
+        String[] out = new String[parts.length + kept.size()];
         System.arraycopy(parts, 0, out, 0, parts.length);
-        out[parts.length] = language;
-        out[parts.length + 1] = "CPUSPEED=3000";
+        for (int i = 0; i < kept.size(); i++) out[parts.length + i] = kept.get(i);
         Log.i(TAG, "extra engine arguments (first, so a travel URL is argv[1]): " + extra);
         return out;
     }

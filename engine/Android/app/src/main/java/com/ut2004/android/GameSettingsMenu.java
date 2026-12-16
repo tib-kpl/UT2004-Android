@@ -515,6 +515,8 @@ final class GameSettingsMenu extends Dialog {
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        // After a touch nothing has the focus and a pad's D-pad (axes, turned into keys here) cannot give it: take it.
+        if (getCurrentFocus() == null) getWindow().getDecorView().requestFocusFromTouch();
         return key(event) || super.dispatchKeyEvent(event);
     }
 
