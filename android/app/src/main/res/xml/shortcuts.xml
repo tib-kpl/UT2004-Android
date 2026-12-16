@@ -9,6 +9,6 @@
         <intent
             android:action="fr.tibkpl.openut2004.CHANGE_FOLDER"
             android:targetClass="fr.tibkpl.openut2004.LauncherActivity"
-            android:targetPackage="fr.tibkpl.openut2004" />
+            android:targetPackage="com.ut2004.android" />
     </shortcut>
 </shortcuts>

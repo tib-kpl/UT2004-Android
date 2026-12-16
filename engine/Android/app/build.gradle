@@ -40,7 +40,7 @@ android {
     ndkVersion = '27.2.12479018'
 
     defaultConfig {
-        applicationId = 'com.ut2004.android'
+        applicationId = 'com.ut2004.engine'
         minSdk = 24
         targetSdk = 34
         versionCode = 10401

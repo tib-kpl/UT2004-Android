@@ -7,7 +7,7 @@ Port Android **natif** de UT2004 (Unreal Engine 2.5, build 3369), construit dire
 > **Il faut posséder UT2004** : l'application ne contient aucun fichier du jeu (cartes, textures, sons, paquets). Fournis les fichiers de ta propre installation (PC, DVD, GOG…).
 
 
-APK prêt à installer : `dist/UT2004-Engine-1.4.1-arm64.apk` (arm64-v8a, package `com.ut2004.android`).
+APK prêt à installer : `dist/UT2004-Engine-1.4.1-arm64.apk` (arm64-v8a, package `com.ut2004.engine`).
 
 ## Ce que fait l'application
 
@@ -27,7 +27,7 @@ APK prêt à installer : `dist/UT2004-Engine-1.4.1-arm64.apk` (arm64-v8a, packag
 le dossier UT2004 de ton installation (PC, DVD, GOG…) : celui qui contient `System`, `Maps`, `Textures`….
 
 Emplacements reconnus sans autorisation spéciale : dossier choisi dans le sélecteur (copié en interne) ou
-`ROMS/PC/<jeu>` d'un volume (SD comprise, avec « Accès à tous les fichiers ») ou `Android/data/com.ut2004.android/files/UT2004`. `/sdcard/UT2004` ou une carte SD demandent « Accès à tous les fichiers ».
+`ROMS/PC/<jeu>` d'un volume (SD comprise, avec « Accès à tous les fichiers ») ou `Android/data/com.ut2004.engine/files/UT2004`. `/sdcard/UT2004` ou une carte SD demandent « Accès à tous les fichiers ».
 
 ## Compiler
 

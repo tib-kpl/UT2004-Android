@@ -28,7 +28,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "fr.tibkpl.openut2004"
+        applicationId = "com.ut2004.android"
         minSdk = 26
         targetSdk = 35
         versionCode = (System.getenv("OPENUT2004_VERSION_CODE") ?: "1").toInt()
