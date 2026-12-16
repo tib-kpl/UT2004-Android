@@ -112,6 +112,8 @@ public class GameActivity extends SDLActivity {
     // Touch overlay <-> engine bridge (SDL2Viewport.cpp, __ANDROID__ guarded).
     // Resolvable once libUT2004.so is loaded via getLibraries().
     private static native boolean nativeIsMenuVisible();
+    // Frames the engine drew per second over the last half second (SDL2Viewport.cpp), for the FPS overlay.
+    static native float nativeGetFps();
     private static native void nativeTouchAxis(int axis, float value);   // axis 0=strafe, 1=forward
     private static native void nativeTouchLook(float dx, float dy);      // raw pixel drag deltas
     private static native void nativeTouchButton(int button, boolean down);
@@ -124,6 +126,7 @@ public class GameActivity extends SDLActivity {
 
     private Ut2004TouchOverlayView touchOverlay;
     private GyroAim gyro;
+    private FpsOverlay fpsOverlay;
     private SettingsChord chord;
     private GameSettingsMenu settingsMenu;
     private File dataRootDir;
@@ -138,6 +141,7 @@ public class GameActivity extends SDLActivity {
         // Must run before super.onCreate(): super.onCreate() spins up the SDL thread that calls
         // SDL_main, and the engine's appBaseDir()/appInit() read the env + cwd set here.
         File dataRoot = resolveDataRoot();
+        dataRootDir = dataRoot; // the engine thread reads the language from it as soon as super.onCreate starts it
         Storage.installSystemFiles(this, dataRoot);
         File homeDir = new File(getFilesDir(), "home");
         if (bridgeLoaded) {
@@ -173,7 +177,13 @@ public class GameActivity extends SDLActivity {
             Log.e(TAG, "touch overlay install failed", t);
         }
         gyro = GyroAim.fromIntent(this);
-        dataRootDir = dataRoot;
+        try {
+            fpsOverlay = new FpsOverlay(this);
+            addContentView(fpsOverlay, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        } catch (Throwable t) {
+            Log.e(TAG, "FPS overlay install failed", t);
+        }
         chord = new SettingsChord(new SettingsChord.Sink() {
             @Override public void key(int button, boolean down) {
                 long now = SystemClock.uptimeMillis();
@@ -192,7 +202,14 @@ public class GameActivity extends SDLActivity {
         settingsMenu = EngineSettingsPanel.open(this, dataRootDir, new GameSettingsMenu.Result() {
             @Override public void complete(int action) {
                 applySavedSettings();
-                if (action == EngineSettingsPanel.QUIT) nativeSendQuit();
+                if (action == EngineSettingsPanel.RESTART) {
+                    // The launcher starts the game again once this process has ended.
+                    Intent again = new Intent(GameActivity.this, MainActivity.class);
+                    again.putExtra(MainActivity.EXTRA_RESTART, true);
+                    again.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    startActivity(again);
+                }
+                if (action == EngineSettingsPanel.QUIT || action == EngineSettingsPanel.RESTART) nativeSendQuit();
             }
         });
     }
@@ -211,6 +228,7 @@ public class GameActivity extends SDLActivity {
             gyro.stop();
             gyro = null;
         }
+        if (fpsOverlay != null) fpsOverlay.reload();
         if (touchOverlay != null) {
             float full = moveFullTilt(p.getFloat(MainActivity.PREF_MOVE_FULL_TILT, MOVE_FULL_TILT_DP));
             touchOverlay.setMoveStick(full, moveDeadZone(p.getFloat(MainActivity.PREF_MOVE_DEAD_ZONE, MOVE_DEAD_ZONE_DP), full));
@@ -383,13 +401,18 @@ public class GameActivity extends SDLActivity {
         // Split on whitespace: a UT2004 URL has none in it (options are '?'-separated), so this needs
         // no quoting rules of its own.
         String extra = getIntent() != null ? getIntent().getStringExtra(EXTRA_ARGS) : null;
+        // The game's language: the saved choice, else the device's when the game has it, else English.
+        String language = GameLanguage.argument(GameLanguage.effective(
+                getSharedPreferences(MainActivity.PREFS, MODE_MULTI_PROCESS), GameLanguage.available(dataRootDir)));
+        Log.i(TAG, "game language: " + language);
         if (extra == null || extra.trim().isEmpty()) {
-            return new String[] { "CPUSPEED=3000" };
+            return new String[] { language, "CPUSPEED=3000" };
         }
         String[] parts = extra.trim().split("\\s+");
-        String[] out = new String[parts.length + 1];
+        String[] out = new String[parts.length + 2];
         System.arraycopy(parts, 0, out, 0, parts.length);
-        out[parts.length] = "CPUSPEED=3000";
+        out[parts.length] = language;
+        out[parts.length + 1] = "CPUSPEED=3000";
         Log.i(TAG, "extra engine arguments (first, so a travel URL is argv[1]): " + extra);
         return out;
     }

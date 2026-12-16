@@ -72,6 +72,8 @@ public class MainActivity extends Activity {
     private static final int REQ_STORAGE_PERMISSION = 1;
     private static final int REQ_PICK_FOLDER = 2;
     static final String PREFS = "launcher";
+    /** The game asked for a restart (language change): start it again once its process has ended. */
+    static final String EXTRA_RESTART = "com.ut2004.android.RESTART";
     private static final String PREF_EXTERNAL = "runFromExternal";
     private static final String PREF_FOLDER = "folderUri";
     static final String PREF_MOVE_FULL_TILT = "moveFullTiltDp";
@@ -192,6 +194,18 @@ public class MainActivity extends Activity {
         boolean ready = gameReady();
         setupBox.setVisibility(ready ? View.GONE : View.VISIBLE);
         startButton.setVisibility(ready ? View.VISIBLE : View.GONE);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && intent.getBooleanExtra(EXTRA_RESTART, false)) {
+            // The old game process needs a moment to end before a new one can start.
+            ui.postDelayed(new Runnable() {
+                @Override public void run() { if (launcherShown && gameReady()) launchGame(); }
+            }, 3000L);
+        }
     }
 
     @Override
@@ -320,6 +334,7 @@ public class MainActivity extends Activity {
 
         buildMoveStickRows(col);
         buildGyroRows(col);
+        buildLanguageRow(col);
         buildRendererRow(col);
 
         TextView hint = new TextView(this);
@@ -983,6 +998,43 @@ public class MainActivity extends Activity {
             { "-GL4ESRENDERER", tr("GL4ES (OpenGL ES through gl4es)", "GL4ES (OpenGL ES via gl4es)") },
             { "-NULLRENDERER", tr("Null (draws nothing: for debugging)", "Null (n'affiche rien : débogage)") }
     };
+
+    /** The game's language: automatic (the device's), or one the game folder has texts for. */
+    private void buildLanguageRow(LinearLayout col) {
+        label(col, tr("Game language", "Langue du jeu"), 14f, 0xFFB8BCC2, 20);
+        File root = storageSwitch != null && storageSwitch.isChecked()
+                ? GameActivity.resolveExternalRoot(this) : GameActivity.internalRoot(this);
+        final java.util.List<String> codes = GameLanguage.available(root);
+        RadioGroup group = new RadioGroup(this);
+        String saved = prefs().getString(GameLanguage.PREF_LANGUAGE, null);
+        int checked = -1;
+        for (int k = -1; k < codes.size(); k++) {
+            RadioButton b = new RadioButton(this);
+            b.setId(View.generateViewId());
+            b.setText(k < 0 ? tr("Automatic (device language)", "Automatique (langue de l'appareil)")
+                    : GameLanguage.name(codes.get(k)));
+            b.setTextColor(0xFFECEFF3);
+            b.setTag(k < 0 ? "" : codes.get(k));
+            group.addView(b);
+            if (k < 0 ? saved == null : codes.get(k).equals(saved)) checked = b.getId();
+        }
+        if (checked == -1 && group.getChildCount() > 0) checked = group.getChildAt(0).getId();
+        group.check(checked);
+        group.setOnCheckedChangeListener(new RadioGroup.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(RadioGroup g, int id) {
+                cancelCountdown(true);
+                View b = g.findViewById(id);
+                String code = b == null ? "" : (String) b.getTag();
+                if (code.isEmpty()) prefs().edit().remove(GameLanguage.PREF_LANGUAGE).apply();
+                else prefs().edit().putString(GameLanguage.PREF_LANGUAGE, code).apply();
+            }
+        });
+        col.addView(group);
+        label(col, tr("The languages are the ones the game folder has texts for. Automatic follows Android's language, "
+                + "English when the game does not have it.",
+                "Les langues proposées sont celles dont le dossier du jeu a les textes. Automatique suit la langue "
+                + "d'Android, l'anglais si le jeu ne l'a pas."), 12f, 0xFF9AA0A8, 2);
+    }
 
     private void buildRendererRow(LinearLayout col) {
         label(col, tr("Renderer", "Moteur de rendu"), 14f, 0xFFB8BCC2, 20);

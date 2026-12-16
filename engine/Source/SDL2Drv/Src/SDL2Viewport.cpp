@@ -236,12 +236,37 @@ static void AndroidGyroNote( FLOAT YawDegrees, FLOAT PitchDegrees, INT YawUnits,
     }
 }
 
+// Frames the engine drew per second, over the last half second: counted at the end of every frame, read by the FPS overlay.
+static volatile FLOAT GAndroidFps = 0.f;
+
+static void AndroidCountFrame()
+{
+    static DOUBLE WindowStart = 0.0;
+    static INT Frames = 0;
+    const DOUBLE Now = appSeconds();
+    if( WindowStart == 0.0 )
+        WindowStart = Now;
+    Frames++;
+    if( Now - WindowStart >= 0.5 )
+    {
+        GAndroidFps = (FLOAT)( Frames / ( Now - WindowStart ) );
+        Frames = 0;
+        WindowStart = Now;
+    }
+}
+
 extern "C" {
 
 JNIEXPORT jboolean JNICALL
 Java_com_ut2004_android_GameActivity_nativeIsMenuVisible( JNIEnv*, jclass )
 {
     return GAndroidMenuVisible ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_ut2004_android_GameActivity_nativeGetFps( JNIEnv*, jclass )
+{
+    return GAndroidFps;
 }
 
 JNIEXPORT void JNICALL
@@ -604,6 +629,9 @@ void USDL2Viewport::Unlock()
 {
     guard(USDL2Viewport::Unlock);
     UViewport::Unlock();
+#if defined(__ANDROID__)
+    AndroidCountFrame();
+#endif
     unguard;
 }
 

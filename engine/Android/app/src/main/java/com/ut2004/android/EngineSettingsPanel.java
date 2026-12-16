@@ -14,7 +14,7 @@ import java.util.Locale;
  */
 final class EngineSettingsPanel extends ContextWrapper {
     /** Results GameActivity handles when the menu closes. */
-    static final int RESUME = 0, QUIT = 1;
+    static final int RESUME = 0, QUIT = 1, RESTART = 2;
 
     private final boolean french;
     private final GameSettingsMenu menu;
@@ -36,6 +36,7 @@ final class EngineSettingsPanel extends ContextWrapper {
         prefs = getSharedPreferences(MainActivity.PREFS, MODE_MULTI_PROCESS);
         menu = new GameSettingsMenu(activity, true, R.drawable.menu_logo_ut2004, french);
         menu.setOnDismissListener(d -> { if (!activity.isFinishing()) completed.complete(result); });
+        menu.page(text("Affichage", "Display"), this::display);
         menu.page(text("Commandes", "Controls"), this::controls);
         menu.page(text("Confort", "Comfort"), this::comfort);
         menu.page(text("Jeu", "Game"), this::game);
@@ -47,6 +48,19 @@ final class EngineSettingsPanel extends ContextWrapper {
         String[] values = new String[count];
         for (int i = 0; i < count; i++) values[i] = String.format(Locale.US, step < 1f ? "%.1f%s" : "%.0f%s", from + i * step, unit);
         return values;
+    }
+
+    private void display() {
+        menu.section(text("Performances", "Performance"));
+        boolean on = prefs.getBoolean(FpsOverlay.PREF_ENABLED, false);
+        menu.choice(text("Afficher les FPS", "Show FPS"), new String[]{text("Non", "No"), text("Oui", "Yes")},
+                on ? 1 : 0, 0, index -> prefs.edit().putBoolean(FpsOverlay.PREF_ENABLED, index == 1).apply());
+        menu.button(text("Remettre le compteur à sa place d'origine", "Put the counter back in its place"),
+                () -> FpsOverlay.resetPlace(prefs));
+        menu.note(text("Petit compteur transparent (fond noir, texte blanc) : les images réellement dessinées par le moteur, par seconde. "
+                        + "Faites-le glisser au doigt pour le placer où vous voulez ; sa place et son état sont gardés pour les prochains lancements.",
+                "A small translucent counter (black plate, white text): the frames the engine really draws per second. "
+                        + "Drag it with a finger to place it anywhere; its place and state are kept for the next starts."));
     }
 
     private void controls() {
@@ -92,6 +106,22 @@ final class EngineSettingsPanel extends ContextWrapper {
     }
 
     private void game() {
+        menu.section(text("Langue du jeu", "Game language"));
+        final java.util.List<String> codes = GameLanguage.available(root);
+        final String[] names = new String[codes.size() + 1];
+        names[0] = text("Automatique (langue de l'appareil)", "Automatic (device language)");
+        for (int i = 0; i < codes.size(); i++) names[i + 1] = GameLanguage.name(codes.get(i));
+        String saved = prefs.getString(GameLanguage.PREF_LANGUAGE, null);
+        int current = saved == null ? 0 : codes.indexOf(saved) + 1;
+        menu.choice(text("Langue", "Language"), names, Math.max(0, current), 0, index -> {
+            if (index == 0) prefs.edit().remove(GameLanguage.PREF_LANGUAGE).apply();
+            else prefs.edit().putString(GameLanguage.PREF_LANGUAGE, codes.get(index - 1)).apply();
+        });
+        menu.note(text("Les langues proposées sont celles dont le dossier du jeu a les textes. Automatique suit la langue d'Android. Le changement prend effet au redémarrage du jeu.",
+                "The languages offered are the ones the game folder has texts for. Automatic follows Android's language. A change applies when the game restarts."));
+        menu.button(text("Appliquer et relancer le jeu…", "Apply and restart the game…"), () ->
+                menu.confirm(text("Quitter la partie et relancer le jeu avec cette langue ?", "Leave the match and restart the game with this language?"),
+                        text("Relancer", "Restart"), () -> { result = RESTART; menu.dismiss(); }));
         menu.section(text("Partie", "Match"));
         menu.button(text("Quitter le jeu…", "Quit the game…"), () ->
                 menu.confirm(text("Quitter la partie et revenir au lanceur ?", "Leave the match and return to the launcher?"),
