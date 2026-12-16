@@ -57,13 +57,15 @@ final class ConsoleMenu extends Dialog {
         void showOfficialMenuOnce();
         void quitGame();
         File gameRoot();
+        /** Joins a server: tests it, shows the connection and says why when it does not work. players/max: -1 when unknown. */
+        void joinServer(String address, String password, int players, int max);
         SharedPreferences prefs();
     }
 
-    static final String PREF_ENABLED = "consoleMenu";
+    static final String PREF_ENABLED = "consoleMenu", PREF_PASSWORD = "consolePassword";
     private static final String PREF_TYPE = "consoleType", PREF_MAP = "consoleMap", PREF_BOTS = "consoleBots",
             PREF_SKILL = "consoleSkill", PREF_MAXPLAYERS = "consoleMaxPlayers", PREF_SCORE = "consoleScore",
-            PREF_TIME = "consoleTime", PREF_PASSWORD = "consolePassword", PREF_ADDRESS = "consoleAddress",
+            PREF_TIME = "consoleTime", PREF_ADDRESS = "consoleAddress",
             PREF_RECENT = "consoleRecent";
 
     /** Match type: label (fr, en), the engine's game class and the prefix of the maps it plays. */
@@ -85,11 +87,12 @@ final class ConsoleMenu extends Dialog {
 
     private static final int GOLD = 0xFFF2B82E, INK = 0xFFEAF1FF, MUTED = 0xFF8FA6C4, PANEL = 0xF0101B33;
 
-    private enum Screen { MAIN, QUICK, HOST, JOIN, SETTINGS, PLAYER, AUDIO, VIDEO, GAME }
+    private enum Screen { MAIN, QUICK, HOST, JOIN, BROWSE, SOLO, TUTORIALS, SETTINGS, PLAYER, AUDIO, VIDEO, GAME }
 
     /** One line of the menu: what a tap or A does, and what left and right do. */
     private static final class Row {
         View view;
+        String key;
         ImageView emblem;
         Runnable click, left, right;
     }
@@ -176,6 +179,7 @@ final class ConsoleMenu extends Dialog {
         LinearLayout left = new LinearLayout(activity);
         left.setOrientation(LinearLayout.VERTICAL);
         content.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.62f));
+        leftPane = left;
 
         ImageView logo = new ImageView(activity);
         logo.setImageResource(R.drawable.menu_logo_ut2004);
@@ -215,6 +219,7 @@ final class ConsoleMenu extends Dialog {
         right.setGravity(Gravity.CENTER);
         right.setPadding(dp(26), 0, 0, 0);
         content.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.38f));
+        rightPane = right;
 
         previewView = new ImageView(activity);
         previewView.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -268,7 +273,15 @@ final class ConsoleMenu extends Dialog {
     private final int[] lastSelected = new int[Screen.values().length];
     private boolean backing;
 
+    private LinearLayout leftPane, rightPane;
+
     private void show(Screen s) {
+        // The server list takes the whole width; the other screens leave the right side to the map picture.
+        boolean wide = s == Screen.BROWSE;
+        ((LinearLayout.LayoutParams) leftPane.getLayoutParams()).weight = wide ? 1f : 0.62f;
+        rightPane.setVisibility(wide ? View.GONE : View.VISIBLE);
+        leftPane.requestLayout();
+        if (screen == Screen.BROWSE && s != Screen.BROWSE) stopBrowse();
         lastSelected[screen.ordinal()] = selected;
         int restore = backing ? lastSelected[s.ordinal()] : 0;
         backing = false;
@@ -282,6 +295,9 @@ final class ConsoleMenu extends Dialog {
             case QUICK: buildMatch(false); break;
             case HOST: buildMatch(true); break;
             case JOIN: buildJoin(); break;
+            case BROWSE: buildBrowse(); break;
+            case SOLO: buildSolo(); break;
+            case TUTORIALS: buildTutorials(); break;
             case SETTINGS: buildSettings(); break;
             case PLAYER: buildPlayer(); break;
             case AUDIO: buildSettingsPage(text("AUDIO", "AUDIO"),
@@ -302,7 +318,7 @@ final class ConsoleMenu extends Dialog {
                 : text("Croix : choisir   A : valider", "D-pad: choose   A: select"));
         if (!inMatch) {
             entry(text("Solo", "Single Player"), false, new Runnable() {
-                @Override public void run() { host.showOfficialMenuOnce(); dismiss(); }
+                @Override public void run() { show(Screen.SOLO); }
             });
             entry(text("Rejoindre une partie", "Join Game"), false, new Runnable() {
                 @Override public void run() { show(Screen.JOIN); }
@@ -368,6 +384,12 @@ final class ConsoleMenu extends Dialog {
     private void buildJoin() {
         title.setText(text("REJOINDRE UNE PARTIE", "JOIN GAME"));
         hint.setText(text("A : choisir ou saisir   B : retour", "A: pick or type   B: back"));
+        entry(text("Serveurs Internet", "Internet servers"), false, new Runnable() {
+            @Override public void run() { browseInternet = true; show(Screen.BROWSE); }
+        });
+        entry(text("Serveurs du réseau local", "Local network servers"), false, new Runnable() {
+            @Override public void run() { browseInternet = false; show(Screen.BROWSE); }
+        });
         textRow(text("Adresse du serveur", "Server address"), PREF_ADDRESS, text("(ex. 192.168.1.20:7777)", "(e.g. 192.168.1.20:7777)"), true);
         textRow(text("Mot de passe", "Password"), PREF_PASSWORD, text("(aucun)", "(none)"), false);
         entry(text("Rejoindre", "Join"), true, new Runnable() {
@@ -376,6 +398,150 @@ final class ConsoleMenu extends Dialog {
         for (final String address : recentAddresses()) {
             entry(address, false, new Runnable() { @Override public void run() { join(address); } });
         }
+    }
+
+    // ---- solo ------------------------------------------------------------------------------------
+
+    private static final String[][] TUTORIALS = {
+        // title fr, title en, map, the game it teaches
+        {"Deathmatch", "Deathmatch", "TUT-DM"},
+        {"Domination", "Double Domination", "TUT-DOM"},
+        {"Capture du drapeau", "Capture the Flag", "TUT-CTF"},
+        {"Bombing Run", "Bombing Run", "TUT-BR"},
+        {"Onslaught", "Onslaught", "TUT-ONS"},
+    };
+
+    private boolean mapExists(String name) {
+        return new File(new File(host.gameRoot(), "Maps"), name + ".ut2").isFile();
+    }
+
+    private void buildSolo() {
+        title.setText(text("SOLO", "SINGLE PLAYER"));
+        hint.setText(text("Croix : choisir   A : valider   B : retour", "D-pad: choose   A: select   B: back"));
+        entry(text("Tournoi : profil et campagne", "Tournament: profile and campaign"), false, new Runnable() {
+            @Override public void run() { host.exec("androidmenu GUI2K4.UT2K4SP_Main"); dismiss(); }
+        });
+        entry(text("Didacticiels", "Tutorials"), false, new Runnable() {
+            @Override public void run() { show(Screen.TUTORIALS); }
+        });
+        entry(text("Action immédiate", "Instant Action"), false, new Runnable() {
+            @Override public void run() { show(Screen.QUICK); }
+        });
+    }
+
+    private void buildTutorials() {
+        title.setText(text("DIDACTICIELS", "TUTORIALS"));
+        hint.setText(text("A : lancer le didacticiel   B : retour   Ils apprennent les commandes et les règles du mode.",
+                "A: start the tutorial   B: back   They teach the controls and the rules of the mode."));
+        for (final String[] t : TUTORIALS) {
+            String map = t[2];
+            if (map.equals("TUT-DOM") && !mapExists("TUT-DOM") && mapExists("TUT-DOM2")) map = "TUT-DOM2";
+            if (!mapExists(map)) continue;
+            final String chosen = map;
+            entry(french ? t[0] : t[1], false, new Runnable() {
+                @Override public void run() {
+                    host.exec("start " + chosen + ".ut2?quickstart=true?TeamScreen=false");
+                    dismiss();
+                }
+            });
+        }
+        if (rows.isEmpty()) {
+            entry(text("(aucun didacticiel dans ce dossier de jeu)", "(no tutorial in this game folder)"), false, new Runnable() {
+                @Override public void run() { back(); }
+            });
+        }
+    }
+
+    // ---- the server list -------------------------------------------------------------------------
+
+    private boolean browseInternet;
+    private String browseSeen = "";
+    private String browseKey;		// the server the selection is on (ip:port), kept across refreshes
+
+    private final Runnable browsePoll = new Runnable() {
+        @Override public void run() {
+            if (screen != Screen.BROWSE) return;
+            String data = "";
+            try { data = GameActivity.nativeBrowseRows(); } catch (Throwable t) { /* bridge not loaded */ }
+            if (data != null && !data.equals(browseSeen)) { browseSeen = data; fillBrowse(data); }
+            ui.postDelayed(this, 600L);
+        }
+    };
+
+    private void stopBrowse() {
+        ui.removeCallbacks(browsePoll);
+        try { GameActivity.nativeBrowseStop(); } catch (Throwable t) { /* ignore */ }
+    }
+
+    private void startBrowse() {
+        browseSeen = "";
+        browseKey = null;
+        try { GameActivity.nativeBrowseStart(browseInternet ? 1 : 0); } catch (Throwable t) { /* ignore */ }
+        ui.removeCallbacks(browsePoll);
+        browsePoll.run();
+    }
+
+    private void buildBrowse() {
+        title.setText(browseInternet ? text("SERVEURS INTERNET", "INTERNET SERVERS") : text("SERVEURS DU RÉSEAU LOCAL", "LOCAL NETWORK SERVERS"));
+        hint.setText(text("Haut / bas : choisir   A : rejoindre   B : retour", "Up / down: choose   A: join   B: back"));
+        entry(text("Actualiser", "Refresh"), true, new Runnable() { @Override public void run() { startBrowse(); } });
+        startBrowse();
+    }
+
+    /** Rebuilds the list below the Refresh row from the engine's text: state line, then one tab-separated server per line. */
+    private void fillBrowse(String data) {
+        if (screen != Screen.BROWSE) return;
+        String[] lines = data.split("\n");
+        // the selection, by server
+        if (selected > 0 && selected < rows.size() && rows.get(selected).key != null) browseKey = rows.get(selected).key;
+        while (rows.size() > 1) { list.removeViewAt(list.getChildCount() - 1); rows.remove(rows.size() - 1); }
+        String[] head = lines[0].split("\t", 2);
+        String state = head[0], detail = head.length > 1 ? head[1] : "";
+        if (state.equals("run") || state.equals("error") || lines.length <= 1) {
+            Row r = row();
+            LinearLayout v = (LinearLayout) r.view;
+            v.addView(label(state.equals("run") ? (detail.isEmpty() ? text("Recherche…", "Searching…") : detail)
+                    : state.equals("error") ? detail : text("Aucun serveur trouvé", "No server found"),
+                    state.equals("error") ? 0xFFE08A7A : 0xFF9FB4E0, false),
+                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        int restore = 0;
+        for (int i = 1; i < lines.length; i++) {
+            final String[] f = lines[i].split("\t", -1);
+            if (f.length < 9) continue;
+            final String address = f[6] + ":" + f[7];
+            Row r = row();
+            r.key = address;
+            LinearLayout v = (LinearLayout) r.view;
+            TextView name = label(f[0], INK, false);
+            name.setMaxLines(1);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            v.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView map = label(f[1], 0xFF9FB4E0, false);
+            map.setMaxLines(1);
+            map.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            v.addView(map, new LinearLayout.LayoutParams(dp(250), ViewGroup.LayoutParams.WRAP_CONTENT));
+            TextView players = label(f[3] + "/" + f[4], GOLD, true);
+            players.setGravity(Gravity.END);
+            v.addView(players, new LinearLayout.LayoutParams(dp(90), ViewGroup.LayoutParams.WRAP_CONTENT));
+            TextView ping = label(f[5] + " ms", GOLD, true);
+            ping.setGravity(Gravity.END);
+            v.addView(ping, new LinearLayout.LayoutParams(dp(90), ViewGroup.LayoutParams.WRAP_CONTENT));
+            final int seen = parseInt(f[3]), cap = parseInt(f[4]);
+            r.click = new Runnable() { @Override public void run() { join(address, seen, cap); } };
+            if (address.equals(browseKey)) restore = rows.size() - 1;
+        }
+        hint.setText(detailLine(state, detail));
+        select(Math.min(restore, rows.size() - 1));
+    }
+
+    private static int parseInt(String s) {
+        try { return Integer.parseInt(s.trim()); } catch (NumberFormatException e) { return -1; }
+    }
+
+    private String detailLine(String state, String detail) {
+        String keys = text("Haut / bas : choisir   A : rejoindre   B : retour", "Up / down: choose   A: join   B: back");
+        return detail.isEmpty() || state.equals("error") ? keys : detail + "   —   " + keys;
     }
 
     private void buildSettings() {
@@ -390,7 +556,11 @@ final class ConsoleMenu extends Dialog {
         title.setText(text("JOUEUR", "PLAYER"));
         textRow(text("Nom du joueur", "Player name"), GameSettings.PREF_PLAYER_NAME, text("(par défaut)", "(default)"), true);
         buildSettingsRows(new GameSettings.Setting[]{GameSettings.FOV});
-        hint.setText(text("A : saisir   B : retour   Le nom s'applique à la prochaine partie.", "A: type   B: back   The name applies to the next match."));
+        // The UT2004 stats account some servers require: shown with what the game's own menu may already have saved.
+        statsRow(text("Statistiques UT2004 : utilisateur", "UT2004 stats: user name"), GameSettings.PREF_STATS_USER, 4);
+        statsRow(text("Statistiques UT2004 : mot de passe", "UT2004 stats: password"), GameSettings.PREF_STATS_PASS, 6);
+        hint.setText(text("A : saisir   B : retour   Le nom s'applique à la prochaine partie. Le compte de statistiques sert aux serveurs qui l'exigent.",
+                "A: type   B: back   The name applies to the next match. The stats account is for servers that require it."));
     }
 
     private void buildSettingsPage(String name, GameSettings.Setting[] settings) {
@@ -551,14 +721,16 @@ final class ConsoleMenu extends Dialog {
         dismiss();
     }
 
-    private void join(String address) {
+    private void join(String address) { join(address, -1, -1); }
+
+    private void join(String address, int players, int max) {
         address = address.trim();
         if (address.isEmpty()) return;
         SharedPreferences p = host.prefs();
         String password = p.getString(PREF_PASSWORD, "");
-        host.exec("open " + address + (password.isEmpty() ? "" : "?password=" + password));
         rememberAddress(address);
         dismiss();
+        host.joinServer(address, password, players, max);
     }
 
     private List<String> recentAddresses() {
@@ -770,6 +942,53 @@ final class ConsoleMenu extends Dialog {
         };
     }
 
+    /** A stats-account field: user name or password, with a minimum length; applied to the running game when it is valid. */
+    private void statsRow(final String name, final String pref, final int minimum) {
+        final Row r = row();
+        LinearLayout v = (LinearLayout) r.view;
+        v.addView(label(name, INK, false), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final boolean secret = pref.equals(GameSettings.PREF_STATS_PASS);
+        final TextView value = label("", GOLD, true);
+        value.setGravity(Gravity.END);
+        value.setSingleLine(true);
+        value.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        v.addView(value, new LinearLayout.LayoutParams(dp(170), ViewGroup.LayoutParams.WRAP_CONTENT));
+        final Runnable show = new Runnable() {
+            @Override public void run() {
+                String t = GameSettings.statsValue(host.prefs(), host.gameRoot(), pref);
+                value.setText(t.isEmpty() ? text("(non défini)", "(not set)") : secret ? "••••••" : t);
+            }
+        };
+        show.run();
+        r.click = new Runnable() {
+            @Override public void run() {
+                final EditText edit = new EditText(activity);
+                edit.setSingleLine(true);
+                edit.setImeOptions(EditorInfo.IME_ACTION_DONE);
+                edit.setInputType(secret ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_CLASS_TEXT);
+                edit.setText(GameSettings.statsValue(host.prefs(), host.gameRoot(), pref));
+                edit.setSelection(edit.getText().length());
+                new AlertDialog.Builder(activity, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+                        .setTitle(name)
+                        .setMessage(text(minimum + " caractères au minimum, sans espace.", minimum + " characters at least, no spaces."))
+                        .setView(edit)
+                        .setPositiveButton("OK", new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int w) {
+                                String t = edit.getText().toString().trim().replace(" ", "");
+                                if (!t.isEmpty() && t.length() < minimum) return;     // too short: the game would refuse it
+                                host.prefs().edit().putString(pref, t).apply();
+                                show.run();
+                                String u = GameSettings.statsValue(host.prefs(), host.gameRoot(), GameSettings.PREF_STATS_USER);
+                                String p = GameSettings.statsValue(host.prefs(), host.gameRoot(), GameSettings.PREF_STATS_PASS);
+                                for (String c : GameSettings.statsCommands(u, p)) host.exec(c);
+                            }
+                        })
+                        .setNegativeButton(text("Annuler", "Cancel"), null)
+                        .show();
+            }
+        };
+    }
+
     private void refreshText(TextView value, String pref, String empty) {
         String t = host.prefs().getString(pref, "");
         boolean password = pref.equals(PREF_PASSWORD);
@@ -815,6 +1034,7 @@ final class ConsoleMenu extends Dialog {
         if (spin != null) spin.cancel();
         ui.removeCallbacks(shotPoll);
         ui.removeCallbacks(rotateBackdrop);
+        if (screen == Screen.BROWSE) stopBrowse();
         super.dismiss();
     }
 
@@ -826,6 +1046,8 @@ final class ConsoleMenu extends Dialog {
                 if (inMatch) { host.resume(); dismiss(); }
                 break;
             case PLAYER: case AUDIO: case VIDEO: case GAME: show(Screen.SETTINGS); break;
+            case BROWSE: show(Screen.JOIN); break;
+            case TUTORIALS: show(Screen.SOLO); break;
             default: show(Screen.MAIN); break;
         }
     }

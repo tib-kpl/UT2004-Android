@@ -243,6 +243,9 @@ static std::vector<std::string>        GAndroidCmdQueue;
 // The game's own menu (the GUI controller) is up, and a match (not the entry level) is running: read by the console menu.
 static volatile bool                   GAndroidGuiActive = false;
 static volatile bool                   GAndroidInMatch = false;
+// What the engine tells the player while it connects and loads (APlayerController::ProgressMessage, localized), for the loading screen.
+static std::mutex                      GAndroidProgressMutex;
+static std::string                     GAndroidProgress;
 
 // Textures the Android UI asked for (nativeExportTexture): loaded and written as BMP files by the engine thread.
 struct FAndroidShotRequest
@@ -458,6 +461,24 @@ JNIEXPORT jboolean JNICALL
 Java_com_ut2004_android_GameActivity_nativeInMatch( JNIEnv*, jclass )
 {
     return GAndroidInMatch ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_ut2004_android_GameActivity_nativeProgress( JNIEnv* Env, jclass )
+{
+    std::string Text;
+    {
+        std::lock_guard<std::mutex> Lock( GAndroidProgressMutex );
+        Text = GAndroidProgress;
+    }
+    // The engine's text is Latin-1: Java wants UTF-8.
+    std::string Out;
+    for( unsigned char C : Text )
+    {
+        if( C < 0x80 ) Out += (char)C;
+        else { Out += (char)(0xC0 | (C >> 6)); Out += (char)(0x80 | (C & 0x3F)); }
+    }
+    return Env->NewStringUTF( Out.c_str() );
 }
 
 JNIEXPORT void JNICALL
@@ -2147,6 +2168,20 @@ void USDL2Viewport::UpdateInput( UBOOL Reset, FLOAT DeltaSeconds )
     GAndroidInMatch = ( Actor && Actor->XLevel && Actor->XLevel->GetOuter()
                         && appStricmp( Actor->XLevel->GetOuter()->GetName(), TEXT("Entry") ) != 0 ) ? true : false;
 
+    {
+        std::string Progress;
+        if( Actor )
+            for( INT i = 0; i < 4; i++ )
+                if( Actor->ProgressMessage[i].Len() )
+                {
+                    if( !Progress.empty() ) Progress += '\n';
+                    for( const TCHAR* c = *Actor->ProgressMessage[i]; *c; c++ )
+                        if( (unsigned char)*c >= 0x20 ) Progress += (char)*c;
+                }
+        std::lock_guard<std::mutex> Lock( GAndroidProgressMutex );
+        GAndroidProgress = Progress;
+    }
+
     // Console commands queued by the Android UI run here, on the engine thread.
     {
         std::vector<std::string> Commands;
@@ -2155,8 +2190,19 @@ void USDL2Viewport::UpdateInput( UBOOL Reset, FLOAT DeltaSeconds )
             Commands.swap( GAndroidCmdQueue );
         }
         for( size_t i = 0; i < Commands.size(); ++i )
-            if( Client->Engine )
-                Client->Engine->Exec( appFromAnsi( Commands[i].c_str() ), *GLog );
+        {
+            if( !Client->Engine )
+                continue;
+            // "androidmenu GUI2K4.UT2K4SP_Main": one of the game's own pages, opened directly (the campaign's).
+            static const char Prefix[] = "androidmenu ";
+            if( Commands[i].compare( 0, sizeof(Prefix) - 1, Prefix ) == 0 )
+            {
+                if( Actor )
+                    Actor->eventClientOpenMenu( FString( appFromAnsi( Commands[i].c_str() + sizeof(Prefix) - 1 ) ), 0, FString(), FString() );
+                continue;
+            }
+            Client->Engine->Exec( appFromAnsi( Commands[i].c_str() ), *GLog );
+        }
     }
 
     // Textures asked for by the Android UI (map pictures), one per tick so a load never stalls a frame for long.

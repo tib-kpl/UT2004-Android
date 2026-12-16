@@ -184,6 +184,36 @@ final class GameSettings {
     /** The player's name: kept in the launcher, given to every start (no spaces: it travels on the command line). */
     static final String PREF_PLAYER_NAME = "playerName";
 
+    /** The UT2004 stats account (some servers refuse players without one): kept here, given to every start, and live. */
+    static final String PREF_STATS_USER = "statsUser", PREF_STATS_PASS = "statsPass";
+
+    /** What is set: the launcher's value, else the one the game's own menu wrote in User.ini. */
+    static String statsValue(SharedPreferences prefs, File root, String pref) {
+        String v = prefs.getString(pref, null);
+        if (v != null) return v;
+        String fromIni = readIni(new File(root, "System/User.ini"), "Engine.PlayerController",
+                pref.equals(PREF_STATS_USER) ? "StatsUsername" : "StatsPassword");
+        return fromIni == null ? "" : fromIni;
+    }
+
+    static boolean statsValid(String user, String pass) { return user.length() >= 4 && pass.length() >= 6; }
+
+    static List<String> statsArguments(SharedPreferences prefs) {
+        List<String> out = new ArrayList<String>();
+        String user = prefs.getString(PREF_STATS_USER, null), pass = prefs.getString(PREF_STATS_PASS, null);
+        if (user != null) out.add("-ini:User:[Engine.PlayerController]:StatsUsername=" + user);
+        if (pass != null) out.add("-ini:User:[Engine.PlayerController]:StatsPassword=" + pass);
+        return out;
+    }
+
+    /** {@code set} commands that take the account into the running game. */
+    static List<String> statsCommands(String user, String pass) {
+        List<String> out = new ArrayList<String>();
+        out.add("set Engine.PlayerController StatsUsername " + user);
+        out.add("set Engine.PlayerController StatsPassword " + pass);
+        return out;
+    }
+
     static String playerNameArgument(SharedPreferences prefs) {
         String name = prefs.getString(PREF_PLAYER_NAME, "");
         return name.isEmpty() ? null : "-ini:User:[DefaultPlayer]:Name=" + name;

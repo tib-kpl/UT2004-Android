@@ -14,6 +14,10 @@
 //
 // ANSI file output device.
 //
+#if defined(__ANDROID__)
+extern "C" char GAndroidFailCode[128];
+#endif
+
 class FOutputDeviceFile : public FOutputDevice
 {
 public:
@@ -272,6 +276,14 @@ private:
 	// the entries that follow, so none of it is lost.
 	static void WriteLogcat( const TCHAR* Event, const TCHAR* Data )
 	{
+		// The reason a server turned the player away ("FailCode NEEDPW"...): kept for the Android menu (SDL2Drv/ServerBrowser.cpp).
+		if( Data && Data[0]=='F' && appStrncmp( Data, TEXT("FailCode "), 9 )==0 )
+		{
+			INT n = 0;
+			for( const TCHAR* C=Data+9; *C && n<ARRAY_COUNT(GAndroidFailCode)-1; C++ )
+				if( (BYTE)*C >= 0x20 ) GAndroidFailCode[n++] = EchoChar( *C );
+			GAndroidFailCode[n] = 0;
+		}
 		ANSICHAR Entry[1024];
 		INT Len = 0;
 		const TCHAR* Parts[] = { Event, TEXT(": "), Data };

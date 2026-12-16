@@ -3851,3 +3851,7 @@ CORE_API const void EdLoadErrorf( INT Type, const TCHAR* Fmt, ... )
 	The End.
 -----------------------------------------------------------------------------*/
 
+
+#if defined(__ANDROID__)
+extern "C" { char GAndroidFailCode[128] = ""; }
+#endif

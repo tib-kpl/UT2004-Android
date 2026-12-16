@@ -118,6 +118,16 @@ public class GameActivity extends SDLActivity {
     static native boolean nativeIsGuiActive();
     static native boolean nativeInMatch();
     static native void nativeExec(String command);
+    /** The engine's own progress text (connecting, downloading, errors), one message per line. */
+    static native String nativeProgress();
+    /** The engine's last "FailCode" (why a server refused the player), or an empty string; reset clears it. */
+    static native String nativeFailCode(boolean reset);
+    /** Asks the server at host:port for its name, map and players (about 2 s at most): "none", "dns" or "ok" then tab-separated fields. */
+    static native String nativeProbe(String host, int port);
+    /** The server list for the console menu (ServerBrowser.cpp): 0 = LAN, 1 = Internet. */
+    static native void nativeBrowseStart(int mode);
+    static native String nativeBrowseRows();
+    static native void nativeBrowseStop();
     // Decodes the game texture "Package.Name" to a BMP file, on the engine thread (the map pictures of the console menu).
     static native void nativeExportTexture(String name, String path);
     private static native void nativeTouchAxis(int axis, float value);   // axis 0=strafe, 1=forward
@@ -189,6 +199,8 @@ public class GameActivity extends SDLActivity {
         } catch (Throwable t) {
             Log.e(TAG, "touch overlay install failed", t);
         }
+        // Over everything of the game, touch controls included, until the first menu is up.
+        showLoader(false);
         gyro = GyroAim.fromIntent(this);
         try {
             fpsOverlay = new FpsOverlay(this);
@@ -206,6 +218,371 @@ public class GameActivity extends SDLActivity {
             }
             @Override public void open() { openSettings(); }
         });
+    }
+
+    // ---- the loading screen ---------------------------------------------------------------------
+
+    private android.widget.FrameLayout loader;
+    private android.widget.TextView loaderText;
+    private android.widget.TextView loaderDetail, loaderCancel;
+    private long connectSince;
+    private int joinToken;
+    private boolean loading, loadingMap, loadingSawMenuClose;
+    private long loadingSince;
+    private String loadingServer, lastProgress = "";
+
+    /** The game takes a few seconds to start and to load a map: this tells the player to wait. */
+    private void showLoader(boolean map) { showLoader(map, null); }
+
+    /** server: the address being joined, when the wait is a connection and not a local map. */
+    private void showLoader(boolean map, String server) {
+        boolean french = "fr".equalsIgnoreCase(Locale.getDefault().getLanguage());
+        loading = true;
+        loadingMap = map;
+        loadingSawMenuClose = false;
+        loadingServer = server;
+        lastProgress = "";
+        loadingSince = SystemClock.uptimeMillis();
+        if (loader == null) {
+            loader = new android.widget.FrameLayout(this);
+            loader.setBackgroundColor(0xFF0A1330);
+            android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+            box.setOrientation(android.widget.LinearLayout.VERTICAL);
+            box.setGravity(android.view.Gravity.CENTER);
+            android.widget.ImageView logo = new android.widget.ImageView(this);
+            logo.setImageResource(R.drawable.menu_logo_ut2004);
+            logo.setAdjustViewBounds(true);
+            float d = getResources().getDisplayMetrics().density;
+            box.addView(logo, new android.widget.LinearLayout.LayoutParams((int) (360 * d), android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+            android.widget.ProgressBar bar = new android.widget.ProgressBar(this);
+            bar.setIndeterminate(true);
+            bar.getIndeterminateDrawable().setColorFilter(0xFFE8B84A, android.graphics.PorterDuff.Mode.SRC_IN);
+            android.widget.LinearLayout.LayoutParams bp = new android.widget.LinearLayout.LayoutParams((int) (56 * d), (int) (56 * d));
+            bp.topMargin = (int) (36 * d);
+            box.addView(bar, bp);
+            loaderText = new android.widget.TextView(this);
+            loaderText.setTextColor(0xFFE8B84A);
+            loaderText.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 18);
+            loaderText.setLetterSpacing(0.08f);
+            android.widget.LinearLayout.LayoutParams tp = new android.widget.LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+            tp.topMargin = (int) (18 * d);
+            box.addView(loaderText, tp);
+            loaderDetail = new android.widget.TextView(this);
+            loaderDetail.setTextColor(0xFF9FB4E0);
+            loaderDetail.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15);
+            loaderDetail.setGravity(android.view.Gravity.CENTER);
+            android.widget.LinearLayout.LayoutParams dp2 = new android.widget.LinearLayout.LayoutParams(
+                    (int) (560 * d), android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+            dp2.topMargin = (int) (10 * d);
+            box.addView(loaderDetail, dp2);
+            loaderCancel = new android.widget.TextView(this);
+            loaderCancel.setTextColor(0xFFE8B84A);
+            loaderCancel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16);
+            loaderCancel.setLetterSpacing(0.1f);
+            loaderCancel.setGravity(android.view.Gravity.CENTER);
+            loaderCancel.setPadding((int) (28 * d), (int) (10 * d), (int) (28 * d), (int) (10 * d));
+            android.graphics.drawable.GradientDrawable cancelShape = new android.graphics.drawable.GradientDrawable();
+            cancelShape.setStroke((int) (2 * d), 0xFFE8B84A);
+            cancelShape.setCornerRadius(6 * d);
+            loaderCancel.setBackground(cancelShape);
+            loaderCancel.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { cancelJoin(); }
+            });
+            android.widget.LinearLayout.LayoutParams cp = new android.widget.LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+            cp.topMargin = (int) (28 * d);
+            box.addView(loaderCancel, cp);
+            loader.addView(box, new android.widget.FrameLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER));
+            loader.setClickable(true);
+            addContentView(loader, new android.widget.FrameLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        loaderText.setText(server != null ? (french ? "CONNEXION AU SERVEUR…" : "CONNECTING TO THE SERVER…")
+                : map ? (french ? "CHARGEMENT DE LA PARTIE…" : "LOADING THE MATCH…")
+                : (french ? "DÉMARRAGE DU JEU…" : "STARTING THE GAME…"));
+        loaderDetail.setText(server != null ? server : "");
+        loaderCancel.setText(french ? "ANNULER   (B)" : "CANCEL   (B)");
+        loaderCancel.setVisibility(server != null ? View.VISIBLE : View.GONE);
+        connectSince = 0;
+        if (server != null) { try { nativeFailCode(true); } catch (Throwable t) { /* ignore */ } }
+        loader.animate().cancel();
+        loader.setAlpha(1f);
+        loader.setVisibility(View.VISIBLE);
+    }
+
+    private void hideLoader() {
+        if (!loading) return;
+        loading = false;
+        if (loader != null) {
+            loader.animate().alpha(0f).setDuration(350L).withEndAction(new Runnable() {
+                @Override public void run() { if (!loading) loader.setVisibility(View.GONE); }
+            }).start();
+        }
+    }
+
+    /** Called with the engine's state every 200 ms: when the menu or the match is up, the loader goes. */
+    private void updateLoader(boolean gui, boolean inMatch) {
+        if (!loading) return;
+        long waited = SystemClock.uptimeMillis() - loadingSince;
+        // What the engine says it is doing (connecting, downloading a map, the reason it gave up).
+        String progress = "";
+        try { progress = nativeProgress(); } catch (Throwable t) { /* bridge not loaded */ }
+        if (progress != null && !progress.isEmpty()) {
+            lastProgress = progress;
+            loaderDetail.setText((loadingServer != null ? loadingServer + "\n" : "") + progress);
+        }
+        if (!loadingMap) {
+            if (gui) hideLoader();                       // the first menu
+        } else {
+            if (!gui) loadingSawMenuClose = true;
+            if (!gui && inMatch && waited > 800) hideLoader();                          // the match is running
+            else if (gui && loadingSawMenuClose && waited > 1500) {                     // back to the menu: it did not work
+                hideLoader();
+                if (loadingServer != null) explainFailure(loadingServer, progress != null && !progress.isEmpty() ? progress : lastProgress);
+            } else if (loadingServer != null && connectSince != 0 && SystemClock.uptimeMillis() - connectSince > 30000L) {
+                // The engine keeps waiting for a minute or more: after 30 s there is nothing to wait for.
+                String address = loadingServer;
+                nativeExec("cancel");
+                hideLoader();
+                consoleSuppressed = false;
+                boolean fr = "fr".equalsIgnoreCase(Locale.getDefault().getLanguage());
+                showJoinFailure(address, fr ? "La connexion n'a pas abouti en 30 secondes." : "The connection did not complete in 30 seconds.",
+                        lastProgress, true);
+            }
+        }
+        if (waited > 120000L) hideLoader();
+    }
+
+    /** The engine turned the player away: what it said, in plain words, and what to do about it. */
+    private void explainFailure(final String address, String engineProgress) {
+        final boolean fr = "fr".equalsIgnoreCase(Locale.getDefault().getLanguage());
+        String raw = "";
+        try { raw = nativeFailCode(true); } catch (Throwable t) { /* ignore */ }
+        if (raw == null) raw = "";
+        raw = raw.trim();
+        int sp = raw.indexOf(' ');
+        String code = (sp > 0 ? raw.substring(0, sp) : raw).toUpperCase(Locale.ROOT);
+        String more = sp > 0 ? raw.substring(sp + 1).trim() : "";
+        consoleSuppressed = false;
+        if (!code.isEmpty()) {
+            // The game's own page for this failure (password, stats, full) is open behind: close it, the console menu takes over.
+            consolePoll.postDelayed(new Runnable() {
+                @Override public void run() { onNativeKeyDown(KeyEvent.KEYCODE_ESCAPE); onNativeKeyUp(KeyEvent.KEYCODE_ESCAPE); }
+            }, 200L);
+        }
+        if (code.equals("NEEDPW") || code.equals("WRONGPW")) {
+            askPassword(address, code.equals("WRONGPW"));
+            return;
+        }
+        if (code.equals("NEEDSTATS")) {
+            askStats(address);
+            return;
+        }
+        String headline, detail = "";
+        boolean guess = false;
+        if (code.equals("SERVERFULL")) {
+            headline = fr ? "Le serveur est plein." : "The server is full.";
+            detail = fr ? "Réessayez dans un instant, ou choisissez un autre serveur." : "Try again in a moment, or pick another server.";
+        } else if (code.equals("NEEDSTATS")) {
+            headline = fr ? "Ce serveur exige un compte de statistiques UT2004." : "This server requires a UT2004 stats account.";
+            detail = fr ? "Renseignez votre nom d'utilisateur et mot de passe Stats dans le menu officiel (Android > Jeu > Passer au menu officiel, "
+                          + "puis Paramètres > Joueur > Statistiques), ou choisissez un serveur qui n'en demande pas."
+                        : "Enter your Stats user name and password in the official menu (Android > Game > Switch to the official menu, "
+                          + "then Settings > Player > Stats), or pick a server that does not ask for one.";
+        } else if (code.equals("LOCALBAN") || code.equals("SESSIONBAN")) {
+            headline = fr ? "Vous êtes banni de ce serveur." : "You are banned from this server.";
+            detail = fr ? "Son administrateur a interdit votre adresse ou votre session." : "Its administrator has banned your address or session.";
+        } else if (code.equals("CHALLENGE")) {
+            headline = fr ? "Le serveur a refusé votre clé de jeu." : "The server refused your game key.";
+        } else if (!code.isEmpty()) {
+            headline = fr ? "Le serveur a refusé la connexion (" + code + ")." : "The server refused the connection (" + code + ").";
+            detail = more;
+        } else {
+            String said = engineProgress == null ? "" : engineProgress.trim();
+            headline = said.isEmpty() ? (fr ? "Le serveur a refusé ou coupé la connexion." : "The server refused or dropped the connection.") : said;
+            guess = true;
+        }
+        showJoinFailure(address, headline, detail, guess);
+    }
+
+    /** NEEDSTATS: the server wants a UT2004 stats account (user 4+ characters, password 6+): asks for it and tries again. */
+    private void askStats(final String address) {
+        final boolean fr = "fr".equalsIgnoreCase(Locale.getDefault().getLanguage());
+        final android.content.SharedPreferences prefs = launcherPrefs();
+        float d = getResources().getDisplayMetrics().density;
+        android.widget.LinearLayout form = new android.widget.LinearLayout(this);
+        form.setOrientation(android.widget.LinearLayout.VERTICAL);
+        form.setPadding((int) (24 * d), (int) (8 * d), (int) (24 * d), 0);
+        android.widget.TextView note = new android.widget.TextView(this);
+        note.setText(fr ? "Ce serveur utilise les statistiques UT2004 : il faut un nom d'utilisateur (4 caractères ou plus) et un mot de passe "
+                         + "(6 caractères ou plus). Ils sont gardés pour les prochaines parties ; ils se changent dans Paramètres > Joueur."
+                        : "This server uses UT2004 stats: it needs a user name (4 characters or more) and a password (6 or more). "
+                         + "They are kept for the next matches and can be changed under Settings > Player.");
+        note.setTextColor(0xFFCCCCCC);
+        form.addView(note);
+        final android.widget.EditText user = new android.widget.EditText(this);
+        user.setSingleLine(true);
+        user.setHint(fr ? "Nom d'utilisateur" : "User name");
+        user.setText(GameSettings.statsValue(prefs, dataRootDir, GameSettings.PREF_STATS_USER));
+        form.addView(user);
+        final android.widget.EditText pass = new android.widget.EditText(this);
+        pass.setSingleLine(true);
+        pass.setHint(fr ? "Mot de passe" : "Password");
+        pass.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        pass.setText(GameSettings.statsValue(prefs, dataRootDir, GameSettings.PREF_STATS_PASS));
+        form.addView(pass);
+        final android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+                .setTitle(fr ? "Compte de statistiques UT2004" : "UT2004 stats account")
+                .setView(form)
+                .setPositiveButton(fr ? "Enregistrer et rejoindre" : "Save and join", null)
+                .setNegativeButton(fr ? "Annuler" : "Cancel", null)
+                .create();
+        dialog.setOnShowListener(new android.content.DialogInterface.OnShowListener() {
+            @Override public void onShow(android.content.DialogInterface di) {
+                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        String u = user.getText().toString().trim().replace(" ", ""), p = pass.getText().toString().trim().replace(" ", "");
+                        if (!GameSettings.statsValid(u, p)) {
+                            user.setError(u.length() < 4 ? (fr ? "4 caractères au minimum" : "4 characters at least") : null);
+                            pass.setError(p.length() < 6 ? (fr ? "6 caractères au minimum" : "6 characters at least") : null);
+                            return;
+                        }
+                        prefs.edit().putString(GameSettings.PREF_STATS_USER, u).putString(GameSettings.PREF_STATS_PASS, p).apply();
+                        for (String c : GameSettings.statsCommands(u, p)) nativeExec(c);
+                        dialog.dismiss();
+                        joinServer(address, prefs.getString(ConsoleMenu.PREF_PASSWORD, ""), -1, -1);
+                    }
+                });
+            }
+        });
+        try { dialog.show(); } catch (Throwable t) { Log.w(TAG, "stats dialog", t); }
+    }
+
+    /** NEEDPW / WRONGPW: asks for the password and tries again. */
+    private void askPassword(final String address, boolean wrong) {
+        final boolean fr = "fr".equalsIgnoreCase(Locale.getDefault().getLanguage());
+        final android.widget.EditText edit = new android.widget.EditText(this);
+        edit.setSingleLine(true);
+        edit.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        edit.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        try {
+            new android.app.AlertDialog.Builder(this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+                    .setTitle(wrong ? (fr ? "Mot de passe incorrect" : "Wrong password") : (fr ? "Serveur protégé" : "Password required"))
+                    .setMessage((fr ? "Mot de passe pour " : "Password for ") + address)
+                    .setView(edit)
+                    .setPositiveButton(fr ? "Rejoindre" : "Join", new android.content.DialogInterface.OnClickListener() {
+                        @Override public void onClick(android.content.DialogInterface d, int w) {
+                            String pw = edit.getText().toString().trim();
+                            launcherPrefs().edit().putString(ConsoleMenu.PREF_PASSWORD, pw).apply();
+                            joinServer(address, pw, -1, -1);
+                        }
+                    })
+                    .setNegativeButton(fr ? "Annuler" : "Cancel", null)
+                    .show();
+        } catch (Throwable t) {
+            Log.w(TAG, "password dialog", t);
+        }
+    }
+
+    /** Why a join did not work: a headline, what the engine said, and (when it is only a guess) the usual causes. */
+    private void showJoinFailure(String server, String headline, String detail, boolean usualCauses) {
+        boolean french = "fr".equalsIgnoreCase(Locale.getDefault().getLanguage());
+        StringBuilder msg = new StringBuilder();
+        msg.append(french ? "Impossible de rejoindre " : "Could not join ").append(server).append("\n\n").append(headline).append("\n\n");
+        if (detail != null && !detail.trim().isEmpty()) msg.append(detail.trim()).append("\n\n");
+        if (usualCauses) msg.append(french
+                ? "Causes fréquentes : serveur plein ou arrêté, mot de passe absent ou incorrect (réglez-le dans « Mot de passe »), "
+                  + "version du jeu différente (il faut la 3369), carte ou mod à télécharger, ou connexion bloquée par le réseau."
+                : "Usual causes: server full or down, missing or wrong password (set it under Password), "
+                  + "a different game version (3369 is needed), a map or mod to download, or a blocked network.");
+        try {
+            new android.app.AlertDialog.Builder(this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+                    .setTitle(french ? "Connexion impossible" : "Connection failed")
+                    .setMessage(msg.toString())
+                    .setPositiveButton("OK", null)
+                    .show();
+        } catch (Throwable t) {
+            Log.w(TAG, "join failure dialog", t);
+        }
+    }
+
+    /** The B button, or the Cancel button, while a connection is being made. */
+    private void cancelJoin() {
+        if (!loading || loadingServer == null) return;
+        joinToken++;
+        nativeExec("cancel");
+        hideLoader();
+        consoleSuppressed = false;
+    }
+
+    /** Joins a server: a quick look at it first (is it there, is it full), then the connection with its progress on screen. */
+    void joinServer(final String address, final String password, final int knownPlayers, final int knownMax) {
+        final boolean fr = "fr".equalsIgnoreCase(Locale.getDefault().getLanguage());
+        consoleSuppressed = true;
+        showLoader(true, address);
+        loaderDetail.setText(address + "\n" + (fr ? "Recherche du serveur…" : "Looking for the server…"));
+        final int token = ++joinToken;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                String hostName = address;
+                int port = 7777;
+                int colon = address.lastIndexOf(':');
+                if (colon > 0) {
+                    hostName = address.substring(0, colon);
+                    try { port = Integer.parseInt(address.substring(colon + 1).trim()); } catch (NumberFormatException e) { /* keep 7777 */ }
+                }
+                String answer = "ok";
+                if (knownPlayers < 0) {
+                    try { answer = nativeProbe(hostName, port); } catch (Throwable t) { answer = "ok"; }
+                }
+                final String result = answer == null ? "ok" : answer;
+                final String shownHost = hostName;
+                final int shownPort = port;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (token != joinToken || !loading) return;           // cancelled meanwhile
+                        String[] f = result.split("\t");
+                        int players = knownPlayers, max = knownMax;
+                        String name = "", map = "";
+                        if (f[0].equals("ok") && f.length >= 7) {
+                            name = f[1];
+                            map = f[2];
+                            try { players = Integer.parseInt(f[4]); max = Integer.parseInt(f[5]); } catch (NumberFormatException e) { /* unknown */ }
+                        }
+                        if (f[0].equals("dns")) {
+                            hideLoader();
+                            consoleSuppressed = false;
+                            showJoinFailure(address, fr ? "Adresse introuvable." : "Address not found.",
+                                    fr ? "« " + shownHost + " » ne correspond à aucun serveur connu. Vérifiez le nom ou l'adresse IP."
+                                       : shownHost + " is not a known host. Check the name or IP address.", false);
+                        } else if (f[0].equals("none")) {
+                            hideLoader();
+                            consoleSuppressed = false;
+                            showJoinFailure(address, fr ? "Le serveur ne répond pas." : "The server does not answer.",
+                                    fr ? "Il est peut-être arrêté, l'adresse ou le port est incorrect (port de jeu " + shownPort + "), "
+                                         + "ou un pare-feu ou le réseau bloque la connexion."
+                                       : "It may be down, the address or port may be wrong (game port " + shownPort + "), "
+                                         + "or a firewall or the network blocks the connection.", false);
+                        } else if (max > 0 && players >= max) {
+                            hideLoader();
+                            consoleSuppressed = false;
+                            showJoinFailure(address, fr ? "Le serveur est plein (" + players + "/" + max + ")." : "The server is full (" + players + "/" + max + ").",
+                                    fr ? "Réessayez dans un instant, ou choisissez un autre serveur." : "Try again in a moment, or pick another server.", false);
+                        } else {
+                            loadingServer = address;
+                            loaderDetail.setText((name.isEmpty() ? address : name) + (map.isEmpty() ? "" : "\n" + map)
+                                    + (max > 0 ? "   " + players + "/" + max : ""));
+                            connectSince = SystemClock.uptimeMillis();
+                            loadingSince = connectSince;
+                            loadingSawMenuClose = false;
+                            nativeExec("open " + address + (password == null || password.isEmpty() ? "" : "?password=" + password));
+                        }
+                    }
+                });
+            }
+        }, "join-probe").start();
     }
 
     // ---- the console menu -----------------------------------------------------------------------
@@ -234,6 +611,9 @@ public class GameActivity extends SDLActivity {
     private void pollConsoleMenu() {
         boolean gui;
         try { gui = nativeIsGuiActive(); } catch (Throwable t) { return; }
+        boolean matchNow;
+        try { matchNow = nativeInMatch(); } catch (Throwable t) { matchNow = false; }
+        updateLoader(gui, matchNow);
         if (!gui) { consoleSuppressed = false; return; }
         if (consoleSuppressed || !launcherPrefs().getBoolean(ConsoleMenu.PREF_ENABLED, false)) return;
         if ((consoleMenu != null && consoleMenu.isShowing()) || (settingsMenu != null && settingsMenu.isShowing())) return;
@@ -250,7 +630,23 @@ public class GameActivity extends SDLActivity {
                     }
                 }, 250L);
             }
-            @Override public void exec(String command) { consoleSuppressed = true; nativeExec(command); }
+            @Override public void exec(String command) {
+                consoleSuppressed = true;
+                if (command.startsWith("start ")) showLoader(true, null);
+                if (command.startsWith("open ")) {
+                    // "open DM-Map?..." is a local map; "open 1.2.3.4:7777?password=..." is a server (address without the password).
+                    int cut = command.indexOf('?');
+                    String target = (cut < 0 ? command.substring(5) : command.substring(5, cut)).trim();
+                    // A server address has a dot or a colon and is made of digits, letters, dots, colons and dashes.
+                    boolean server = (target.indexOf('.') > 0 || target.indexOf(':') > 0) && !target.toLowerCase(Locale.ROOT).endsWith(".ut2");
+                    for (int i = 0; i < target.length() && server; i++) {
+                        char c = target.charAt(i);
+                        server = Character.isLetterOrDigit(c) || c == '.' || c == ':' || c == '-';
+                    }
+                    showLoader(true, server ? target : null);
+                }
+                nativeExec(command);
+            }
             @Override public void openAndroidSettings() { openSettings(); }
             @Override public void useOfficialMenu() {
                 launcherPrefs().edit().putBoolean(ConsoleMenu.PREF_ENABLED, false).apply();
@@ -258,6 +654,9 @@ public class GameActivity extends SDLActivity {
             }
             @Override public void showOfficialMenuOnce() { consoleSuppressed = true; }
             @Override public void quitGame() { nativeSendQuit(); }
+            @Override public void joinServer(String address, String password, int players, int max) {
+                GameActivity.this.joinServer(address, password, players, max);
+            }
             @Override public File gameRoot() { return dataRootDir; }
             @Override public android.content.SharedPreferences prefs() { return launcherPrefs(); }
         }, inMatch);
@@ -339,6 +738,12 @@ public class GameActivity extends SDLActivity {
     // A real pad's input hides the touch controls (Ut2004TouchOverlayView.onRealPadInput); SDL still gets every event.
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        // While a connection is being made, B (or Back) cancels it.
+        if (loading && loadingServer != null
+                && (event.getKeyCode() == KeyEvent.KEYCODE_BUTTON_B || event.getKeyCode() == KeyEvent.KEYCODE_BACK)) {
+            if (event.getAction() == KeyEvent.ACTION_UP) cancelJoin();
+            return true;
+        }
         if (touchOverlay != null && isPadPress(event)) touchOverlay.onRealPadInput();
         int code = event.getKeyCode();
         if ((code == KeyEvent.KEYCODE_BUTTON_SELECT || code == KeyEvent.KEYCODE_BUTTON_START) && chord != null
@@ -500,6 +905,7 @@ public class GameActivity extends SDLActivity {
         kept.addAll(GameSettings.launchArguments(launcher, GameSettings.ALL));
         String playerName = GameSettings.playerNameArgument(launcher);
         if (playerName != null) kept.add(playerName);
+        kept.addAll(GameSettings.statsArguments(launcher));
         // The game opens on the Nvidia logo and its intro film; its NoIntro map goes straight to the menu.
         if (launcher.getBoolean(PREF_SKIP_INTRO, true) && new File(dataRootDir, "Maps/NoIntro.ut2").isFile())
             kept.add("-ini:System:[URL]:LocalMap=NoIntro.ut2");
