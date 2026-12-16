@@ -5,6 +5,8 @@ import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.DialogInterface;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
@@ -24,6 +26,7 @@ import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -97,6 +100,9 @@ final class ConsoleMenu extends Dialog {
     private final List<Row> rows = new ArrayList<Row>();
     private LinearLayout list;
     private ScrollView scroll;
+    private ImageView shotView;
+    private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
+    private int shotTries;
     private TextView title, hint;
     private Screen screen = Screen.MAIN;
     private int selected;
@@ -136,17 +142,26 @@ final class ConsoleMenu extends Dialog {
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN | WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         WindowManager.LayoutParams a = window.getAttributes();
-        a.dimAmount = 0.72f;
+        a.dimAmount = 0.45f;
         a.windowAnimations = 0;
         // The game behind the menu, blurred and dimmed (Android 12 and later; elsewhere it is only dimmed).
         if (android.os.Build.VERSION.SDK_INT >= 31) {
             window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
-            a.setBlurBehindRadius(34);
+            a.setBlurBehindRadius(20);
         }
         window.setAttributes(a);
 
         FrameLayout frame = new FrameLayout(activity);
         frame.setFitsSystemWindows(true);
+
+        // The picture of the chosen map, blurred, behind the panel (Android 12 and later blurs it).
+        shotView = new ImageView(activity);
+        shotView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        shotView.setAlpha(0.85f);
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            shotView.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(18f, 18f, android.graphics.Shader.TileMode.CLAMP));
+        }
+        frame.addView(shotView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout panel = new LinearLayout(activity);
         panel.setOrientation(LinearLayout.VERTICAL);
@@ -227,6 +242,7 @@ final class ConsoleMenu extends Dialog {
                     new GameSettings.Setting[]{GameSettings.FOV, GameSettings.HUD_SCALE, GameSettings.GORE}); break;
         }
         select(0);
+        updateShot();
     }
 
     private void buildMain() {
@@ -281,7 +297,7 @@ final class ConsoleMenu extends Dialog {
         });
         String[] mapNames = maps.isEmpty() ? new String[]{text("(aucune carte)", "(no map)")} : prettyNames(maps);
         choice(text("Carte", "Map"), mapNames, map, new IntSink() {
-            @Override public void set(int v) { map = v; }
+            @Override public void set(int v) { map = v; updateShot(); }
         });
         choice(text("Bots", "Bots"), numbers(0, 16, 1, ""), bots, new IntSink() {
             @Override public void set(int v) { bots = v; }
@@ -363,6 +379,37 @@ final class ConsoleMenu extends Dialog {
                     });
         }
     }
+
+    // ---- the map picture ------------------------------------------------------------------------
+
+    /** Shows the picture of the chosen map behind the menu: from the cache, or asked of the engine and picked up. */
+    private void updateShot() {
+        ui.removeCallbacks(shotPoll);
+        shotView.setImageDrawable(null);
+        if ((screen != Screen.QUICK && screen != Screen.HOST) || maps.isEmpty()) return;
+        String name = maps.get(Math.max(0, Math.min(maps.size() - 1, map)));
+        // The engine reads the picture from the map's own LevelSummary.
+        String texture = "summary:" + name;
+        File file = MapShots.cacheFile(activity, name);
+        if (!file.isFile()) {
+            try { GameActivity.nativeExportTexture(texture, file.getAbsolutePath()); } catch (Throwable t) { return; }
+        }
+        shotTries = 0;
+        shotPoll.run();
+    }
+
+    private final Runnable shotPoll = new Runnable() {
+        @Override public void run() {
+            if (maps.isEmpty()) return;
+            File file = MapShots.cacheFile(activity, maps.get(Math.max(0, Math.min(maps.size() - 1, map))));
+            if (file.isFile() && file.length() > 54) {
+                Bitmap bitmap = BitmapFactory.decodeFile(file.getAbsolutePath());
+                if (bitmap != null) { shotView.setImageBitmap(bitmap); return; }
+            }
+            // The engine writes it on its next tick: look again a few times.
+            if (++shotTries < 60) ui.postDelayed(this, 250L);
+        }
+    };
 
     // ---- starting a match -----------------------------------------------------------------------
 

@@ -244,6 +244,177 @@ static std::vector<std::string>        GAndroidCmdQueue;
 static volatile bool                   GAndroidGuiActive = false;
 static volatile bool                   GAndroidInMatch = false;
 
+// Textures the Android UI asked for (nativeExportTexture): loaded and written as BMP files by the engine thread.
+struct FAndroidShotRequest
+{
+    std::string Name, Path;
+};
+static std::mutex                      GAndroidShotMutex;
+static std::vector<FAndroidShotRequest> GAndroidShotQueue;
+
+// Decodes a DXT1, DXT3 or DXT5 image to RGBA8.
+static void AndroidDecodeDxt( const BYTE* Src, INT W, INT H, INT Kind, BYTE* Out )
+{
+    const INT BlocksX = (W + 3) / 4, BlocksY = (H + 3) / 4, BlockBytes = Kind == 1 ? 8 : 16;
+    for( INT By = 0; By < BlocksY; By++ )
+    for( INT Bx = 0; Bx < BlocksX; Bx++ )
+    {
+        const BYTE* Block = Src + ( By * BlocksX + Bx ) * BlockBytes;
+        const BYTE* Colors = Block + ( Kind == 1 ? 0 : 8 );
+        BYTE Alpha[16];
+        for( INT i = 0; i < 16; i++ )
+            Alpha[i] = 255;
+        if( Kind == 3 )
+        {
+            for( INT i = 0; i < 16; i++ )
+                Alpha[i] = ( ( Block[i / 2] >> ( ( i & 1 ) * 4 ) ) & 15 ) * 17;
+        }
+        else if( Kind == 5 )
+        {
+            BYTE A[8];
+            A[0] = Block[0];
+            A[1] = Block[1];
+            if( A[0] > A[1] )
+                for( INT i = 1; i < 7; i++ )
+                    A[i + 1] = (BYTE)( ( ( 7 - i ) * A[0] + i * A[1] ) / 7 );
+            else
+            {
+                for( INT i = 1; i < 5; i++ )
+                    A[i + 1] = (BYTE)( ( ( 5 - i ) * A[0] + i * A[1] ) / 5 );
+                A[6] = 0;
+                A[7] = 255;
+            }
+            unsigned long long Bits = 0;
+            for( INT i = 0; i < 6; i++ )
+                Bits |= (unsigned long long)Block[2 + i] << ( 8 * i );
+            for( INT i = 0; i < 16; i++ )
+                Alpha[i] = A[( Bits >> ( 3 * i ) ) & 7];
+        }
+        const INT C0 = Colors[0] | ( Colors[1] << 8 ), C1 = Colors[2] | ( Colors[3] << 8 );
+        BYTE Pal[4][4];
+        const INT Raw[2] = { C0, C1 };
+        for( INT k = 0; k < 2; k++ )
+        {
+            Pal[k][0] = (BYTE)( ( ( Raw[k] >> 11 ) & 31 ) * 255 / 31 );
+            Pal[k][1] = (BYTE)( ( ( Raw[k] >> 5 ) & 63 ) * 255 / 63 );
+            Pal[k][2] = (BYTE)( ( Raw[k] & 31 ) * 255 / 31 );
+            Pal[k][3] = 255;
+        }
+        for( INT c = 0; c < 3; c++ )
+        {
+            if( Kind != 1 || C0 > C1 )
+            {
+                Pal[2][c] = (BYTE)( ( 2 * Pal[0][c] + Pal[1][c] ) / 3 );
+                Pal[3][c] = (BYTE)( ( Pal[0][c] + 2 * Pal[1][c] ) / 3 );
+            }
+            else
+            {
+                Pal[2][c] = (BYTE)( ( Pal[0][c] + Pal[1][c] ) / 2 );
+                Pal[3][c] = 0;
+            }
+        }
+        Pal[2][3] = 255;
+        Pal[3][3] = ( Kind != 1 || C0 > C1 ) ? 255 : 0;
+        const unsigned Indices = Colors[4] | ( Colors[5] << 8 ) | ( Colors[6] << 16 ) | ( (unsigned)Colors[7] << 24 );
+        for( INT i = 0; i < 16; i++ )
+        {
+            const INT X = Bx * 4 + ( i & 3 ), Y = By * 4 + ( i >> 2 );
+            if( X >= W || Y >= H )
+                continue;
+            const BYTE* P = Pal[( Indices >> ( 2 * i ) ) & 3];
+            BYTE* O = Out + ( Y * W + X ) * 4;
+            O[0] = P[0];
+            O[1] = P[1];
+            O[2] = P[2];
+            O[3] = Alpha[i];
+        }
+    }
+}
+
+// Loads the texture "Package.Name" and writes its first mip as a 24-bit BMP, which Android reads back as a picture.
+static bool AndroidExportTexture( const std::string& Name, const std::string& Path )
+{
+    UTexture* Tex = NULL;
+    if( Name.compare( 0, 8, "summary:" ) == 0 )
+    {
+        // A map's own picture: the Screenshot of the LevelSummary stored in its package.
+        ULevelSummary* Summary = Cast<ULevelSummary>( UObject::StaticLoadObject( ULevelSummary::StaticClass(), NULL,
+            appFromAnsi( ( Name.substr( 8 ) + ".LevelSummary" ).c_str() ), NULL, LOAD_NoWarn | LOAD_Quiet, NULL ) );
+        UMaterial* Shot = Summary ? Summary->Screenshot : NULL;
+        // A map's picture is often a slideshow: its first image stands for it.
+        for( INT Depth = 0; Shot && Depth < 4; Depth++ )
+        {
+            UMaterialSequence* Sequence = Cast<UMaterialSequence>( Shot );
+            if( !Sequence )
+                break;
+            Shot = Sequence->SequenceItems.Num() ? Sequence->SequenceItems( 0 ).Material : NULL;
+        }
+        Tex = Cast<UTexture>( Shot );
+    }
+    else
+        Tex = Cast<UTexture>( UObject::StaticLoadObject( UTexture::StaticClass(), NULL, appFromAnsi( Name.c_str() ), NULL, LOAD_NoWarn | LOAD_Quiet, NULL ) );
+    if( !Tex || Tex->Mips.Num() == 0 )
+    {
+        debugf( TEXT("Android: no texture data for %s (texture %s)"), appFromAnsi( Name.c_str() ), Tex ? TEXT("without mips") : TEXT("missing") );
+        return false;
+    }
+    FMipmap& Mip = Tex->Mips( 0 );
+    Mip.DataArray.Load();
+    const INT W = Mip.USize, H = Mip.VSize;
+    if( W <= 0 || H <= 0 || W > 4096 || H > 4096 || Mip.DataArray.Num() == 0 )
+        return false;
+    std::vector<BYTE> Rgba( (size_t)W * H * 4, 0 );
+    const BYTE* Data = &Mip.DataArray( 0 );
+    switch( Tex->Format )
+    {
+    case TEXF_DXT1: AndroidDecodeDxt( Data, W, H, 1, &Rgba[0] ); break;
+    case TEXF_DXT3: AndroidDecodeDxt( Data, W, H, 3, &Rgba[0] ); break;
+    case TEXF_DXT5: AndroidDecodeDxt( Data, W, H, 5, &Rgba[0] ); break;
+    case TEXF_RGBA8:
+        for( INT i = 0; i < W * H; i++ )
+        {
+            Rgba[i * 4 + 0] = Data[i * 4 + 2];
+            Rgba[i * 4 + 1] = Data[i * 4 + 1];
+            Rgba[i * 4 + 2] = Data[i * 4 + 0];
+            Rgba[i * 4 + 3] = Data[i * 4 + 3];
+        }
+        break;
+    default:
+        return false;
+    }
+    const INT RowBytes = ( W * 3 + 3 ) & ~3;
+    std::vector<BYTE> File( 54 + (size_t)RowBytes * H, 0 );
+    const unsigned Size = (unsigned)File.size();
+    File[0] = 'B'; File[1] = 'M';
+    memcpy( &File[2], &Size, 4 );
+    const unsigned Offset = 54, Header = 40;
+    memcpy( &File[10], &Offset, 4 );
+    memcpy( &File[14], &Header, 4 );
+    memcpy( &File[18], &W, 4 );
+    memcpy( &File[22], &H, 4 );
+    File[26] = 1;
+    File[28] = 24;
+    for( INT Y = 0; Y < H; Y++ )
+    {
+        BYTE* Row = &File[54 + (size_t)RowBytes * ( H - 1 - Y )];
+        for( INT X = 0; X < W; X++ )
+        {
+            const BYTE* P = &Rgba[( (size_t)Y * W + X ) * 4];
+            Row[X * 3 + 0] = P[2];
+            Row[X * 3 + 1] = P[1];
+            Row[X * 3 + 2] = P[0];
+        }
+    }
+    // Written under another name and renamed, so a reader never sees half a picture.
+    const std::string Temp = Path + ".tmp";
+    FILE* Out = fopen( Temp.c_str(), "wb" );
+    if( !Out )
+        return false;
+    const size_t Written = fwrite( &File[0], 1, File.size(), Out );
+    fclose( Out );
+    return Written == File.size() && rename( Temp.c_str(), Path.c_str() ) == 0;
+}
+
 // Frames the engine drew per second, over the last half second: counted at the end of every frame, read by the FPS overlay.
 static volatile FLOAT GAndroidFps = 0.f;
 
@@ -287,6 +458,27 @@ JNIEXPORT jboolean JNICALL
 Java_com_ut2004_android_GameActivity_nativeInMatch( JNIEnv*, jclass )
 {
     return GAndroidInMatch ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_ut2004_android_GameActivity_nativeExportTexture( JNIEnv* Env, jclass, jstring Name, jstring Path )
+{
+    if( !Name || !Path )
+        return;
+    const char* N = Env->GetStringUTFChars( Name, 0 );
+    const char* P = Env->GetStringUTFChars( Path, 0 );
+    if( N && P )
+    {
+        FAndroidShotRequest Request;
+        Request.Name = N;
+        Request.Path = P;
+        std::lock_guard<std::mutex> Lock( GAndroidShotMutex );
+        GAndroidShotQueue.push_back( Request );
+    }
+    if( N )
+        Env->ReleaseStringUTFChars( Name, N );
+    if( P )
+        Env->ReleaseStringUTFChars( Path, P );
 }
 
 JNIEXPORT void JNICALL
@@ -1965,6 +2157,23 @@ void USDL2Viewport::UpdateInput( UBOOL Reset, FLOAT DeltaSeconds )
         for( size_t i = 0; i < Commands.size(); ++i )
             if( Client->Engine )
                 Client->Engine->Exec( appFromAnsi( Commands[i].c_str() ), *GLog );
+    }
+
+    // Textures asked for by the Android UI (map pictures), one per tick so a load never stalls a frame for long.
+    {
+        FAndroidShotRequest Request;
+        bool Have = false;
+        {
+            std::lock_guard<std::mutex> Lock( GAndroidShotMutex );
+            if( !GAndroidShotQueue.empty() )
+            {
+                Request = GAndroidShotQueue.front();
+                GAndroidShotQueue.erase( GAndroidShotQueue.begin() );
+                Have = true;
+            }
+        }
+        if( Have && !AndroidExportTexture( Request.Name, Request.Path ) )
+            debugf( TEXT("Android: could not export texture %s"), appFromAnsi( Request.Name.c_str() ) );
     }
 
     // Button edges (fire/jump/...). Swap the queue out under the lock, then inject

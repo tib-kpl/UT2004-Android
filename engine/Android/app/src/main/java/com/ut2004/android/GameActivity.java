@@ -118,6 +118,8 @@ public class GameActivity extends SDLActivity {
     static native boolean nativeIsGuiActive();
     static native boolean nativeInMatch();
     static native void nativeExec(String command);
+    // Decodes the game texture "Package.Name" to a BMP file, on the engine thread (the map pictures of the console menu).
+    static native void nativeExportTexture(String name, String path);
     private static native void nativeTouchAxis(int axis, float value);   // axis 0=strafe, 1=forward
     private static native void nativeTouchLook(float dx, float dy);      // raw pixel drag deltas
     private static native void nativeTouchButton(int button, boolean down);
