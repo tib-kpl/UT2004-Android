@@ -27,3 +27,11 @@ android/app/src/main/jniLibs/
 # Divers
 .vscode/
 *.log
+
+# Native engine build outputs
+engine/Android/build/
+engine/Android/app/build/
+engine/Android/app/.cxx/
+engine/Android/.gradle/
+engine/Android/local.properties
+engine/dist/

@@ -197,3 +197,13 @@ recreated if Android returns `ERROR_DEAD_OBJECT`; the game engine keeps running.
 Pause/stop wake the audio worker and flush queued sound. Simulated partial-write,
 output-invalidation and pause/resume tests pass; physical headset transitions still need
 validation on the device.
+
+## Native engine build (`engine/`)
+
+`engine/` holds a second, **native** Android build of UT2004: the engine compiled for arm64 with the NDK (SDL2 + GL4ES
++ OpenAL Soft), with no proot and no embedded Linux. It has the same kind of launcher (game files from the internal
+memory, the app folder on the SD card or a folder in place; direct start when the files are there), the in-game
+settings menu of this app (**Select + Start**, or the gear on touch), and touch controls that hide as soon as a
+controller is used. Build: `engine/build-apk.ps1`, see `engine/README-ANDROID.md`.
+
+Origine des sources du moteur et droits : `engine/README-ANDROID.md`.

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="settings"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_settings"
+        android:shortcutLongLabel="@string/shortcut_settings_long">
+        <intent
+            android:action="com.ut2004.android.SETTINGS"
+            android:targetPackage="com.ut2004.android"
+            android:targetClass="com.ut2004.android.MainActivity" />
+    </shortcut>
+</shortcuts>

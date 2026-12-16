@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Unreal Tournament 2004</string>
+    <string name="shortcut_settings">Réglages</string>
+    <string name="shortcut_settings_long">Réglages et fichiers du jeu</string>
+</resources>
