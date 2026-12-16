@@ -114,6 +114,10 @@ public class GameActivity extends SDLActivity {
     private static native boolean nativeIsMenuVisible();
     // Frames the engine drew per second over the last half second (SDL2Viewport.cpp), for the FPS overlay.
     static native float nativeGetFps();
+    // The game's own menu is up / a match (not the entry level) is running / run a console command on the engine thread.
+    static native boolean nativeIsGuiActive();
+    static native boolean nativeInMatch();
+    static native void nativeExec(String command);
     private static native void nativeTouchAxis(int axis, float value);   // axis 0=strafe, 1=forward
     private static native void nativeTouchLook(float dx, float dy);      // raw pixel drag deltas
     private static native void nativeTouchButton(int button, boolean down);
@@ -195,6 +199,57 @@ public class GameActivity extends SDLActivity {
         });
     }
 
+    // ---- the console menu -----------------------------------------------------------------------
+
+    private ConsoleMenu consoleMenu;
+    // Set once the player has answered the menu, until the game's own menu closes: it must not come straight back.
+    private boolean consoleSuppressed;
+    private final Handler consolePoll = new Handler(Looper.getMainLooper());
+    private final Runnable consoleTick = new Runnable() {
+        @Override public void run() {
+            pollConsoleMenu();
+            consolePoll.postDelayed(this, 200L);
+        }
+    };
+
+    @SuppressWarnings("deprecation")
+    private android.content.SharedPreferences launcherPrefs() {
+        return getSharedPreferences(MainActivity.PREFS, MODE_MULTI_PROCESS);
+    }
+
+    /** With the console menu on, it takes the place of the game's own menu each time that one comes up. */
+    private void pollConsoleMenu() {
+        boolean gui;
+        try { gui = nativeIsGuiActive(); } catch (Throwable t) { return; }
+        if (!gui) { consoleSuppressed = false; return; }
+        if (consoleSuppressed || !launcherPrefs().getBoolean(ConsoleMenu.PREF_ENABLED, false)) return;
+        if ((consoleMenu != null && consoleMenu.isShowing()) || (settingsMenu != null && settingsMenu.isShowing())) return;
+        boolean inMatch;
+        try { inMatch = nativeInMatch(); } catch (Throwable t) { inMatch = false; }
+        consoleMenu = new ConsoleMenu(this, new ConsoleMenu.Host() {
+            @Override public void resume() {
+                consoleSuppressed = true;
+                // Escape closes the game's own menu behind this one; sent once the game window has the focus back.
+                consolePoll.postDelayed(new Runnable() {
+                    @Override public void run() {
+                        onNativeKeyDown(KeyEvent.KEYCODE_ESCAPE);
+                        onNativeKeyUp(KeyEvent.KEYCODE_ESCAPE);
+                    }
+                }, 250L);
+            }
+            @Override public void exec(String command) { consoleSuppressed = true; nativeExec(command); }
+            @Override public void openAndroidSettings() { openSettings(); }
+            @Override public void useOfficialMenu() {
+                launcherPrefs().edit().putBoolean(ConsoleMenu.PREF_ENABLED, false).apply();
+                consoleSuppressed = true;
+            }
+            @Override public void quitGame() { nativeSendQuit(); }
+            @Override public File gameRoot() { return dataRootDir; }
+            @Override public android.content.SharedPreferences prefs() { return launcherPrefs(); }
+        }, inMatch);
+        consoleMenu.show();
+    }
+
     /** The in-game settings (Select + Start, or the touch gear). The menu's window takes the focus, which pauses SDL. */
     void openSettings() {
         if (settingsMenu != null && settingsMenu.isShowing()) return;
@@ -209,7 +264,15 @@ public class GameActivity extends SDLActivity {
                     again.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                     startActivity(again);
                 }
-                if (action == EngineSettingsPanel.QUIT || action == EngineSettingsPanel.RESTART) nativeSendQuit();
+                if (action == EngineSettingsPanel.FILES) {
+                    // The launcher's page for the game files, which does not start the game by itself.
+                    Intent files = new Intent(GameActivity.this, MainActivity.class);
+                    files.setAction(MainActivity.ACTION_SETTINGS);
+                    files.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                    startActivity(files);
+                }
+                if (action == EngineSettingsPanel.QUIT || action == EngineSettingsPanel.RESTART
+                        || action == EngineSettingsPanel.FILES) nativeSendQuit();
             }
         });
     }
@@ -240,11 +303,14 @@ public class GameActivity extends SDLActivity {
     protected void onResume() {
         super.onResume();
         if (gyro != null) gyro.start();
+        consolePoll.removeCallbacks(consoleTick);
+        consolePoll.postDelayed(consoleTick, 1000L);
     }
 
     @Override
     protected void onPause() {
         if (gyro != null) gyro.stop();
+        consolePoll.removeCallbacks(consoleTick);
         super.onPause();
     }
 

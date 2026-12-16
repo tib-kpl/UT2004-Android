@@ -61,6 +61,7 @@ static void BorderlessSize( SDL_Window* Window, INT& X, INT& Y )
 #include <jni.h>
 #include <atomic>
 #include <mutex>
+#include <string>
 #include <vector>
 #endif
 
@@ -236,6 +237,13 @@ static void AndroidGyroNote( FLOAT YawDegrees, FLOAT PitchDegrees, INT YawUnits,
     }
 }
 
+// Console commands from the Android UI (nativeExec), run by the engine thread in UpdateInput.
+static std::mutex                      GAndroidCmdMutex;
+static std::vector<std::string>        GAndroidCmdQueue;
+// The game's own menu (the GUI controller) is up, and a match (not the entry level) is running: read by the console menu.
+static volatile bool                   GAndroidGuiActive = false;
+static volatile bool                   GAndroidInMatch = false;
+
 // Frames the engine drew per second, over the last half second: counted at the end of every frame, read by the FPS overlay.
 static volatile FLOAT GAndroidFps = 0.f;
 
@@ -267,6 +275,33 @@ JNIEXPORT jfloat JNICALL
 Java_com_ut2004_android_GameActivity_nativeGetFps( JNIEnv*, jclass )
 {
     return GAndroidFps;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_ut2004_android_GameActivity_nativeIsGuiActive( JNIEnv*, jclass )
+{
+    return GAndroidGuiActive ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_ut2004_android_GameActivity_nativeInMatch( JNIEnv*, jclass )
+{
+    return GAndroidInMatch ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_ut2004_android_GameActivity_nativeExec( JNIEnv* Env, jclass, jstring Command )
+{
+    if( !Command )
+        return;
+    const char* Chars = Env->GetStringUTFChars( Command, 0 );
+    if( !Chars )
+        return;
+    {
+        std::lock_guard<std::mutex> Lock( GAndroidCmdMutex );
+        GAndroidCmdQueue.push_back( Chars );
+    }
+    Env->ReleaseStringUTFChars( Command, Chars );
 }
 
 JNIEXPORT void JNICALL
@@ -1916,6 +1951,21 @@ void USDL2Viewport::UpdateInput( UBOOL Reset, FLOAT DeltaSeconds )
     // touches pass through to SDL's tap-to-click). End-of-tick value is what the
     // overlay should see.
     GAndroidMenuVisible = bShowWindowsMouse ? true : false;
+    GAndroidGuiActive = Menu ? true : false;
+    GAndroidInMatch = ( Actor && Actor->XLevel && Actor->XLevel->GetOuter()
+                        && appStricmp( Actor->XLevel->GetOuter()->GetName(), TEXT("Entry") ) != 0 ) ? true : false;
+
+    // Console commands queued by the Android UI run here, on the engine thread.
+    {
+        std::vector<std::string> Commands;
+        {
+            std::lock_guard<std::mutex> Lock( GAndroidCmdMutex );
+            Commands.swap( GAndroidCmdQueue );
+        }
+        for( size_t i = 0; i < Commands.size(); ++i )
+            if( Client->Engine )
+                Client->Engine->Exec( appFromAnsi( Commands[i].c_str() ), *GLog );
+    }
 
     // Button edges (fire/jump/...). Swap the queue out under the lock, then inject
     // unlocked so CauseInputEvent never runs while the UI thread might be enqueuing.

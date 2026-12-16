@@ -93,9 +93,21 @@ final class FpsOverlay extends TextView {
         if (changed && !dragging) post(new Runnable() { @Override public void run() { place(); } });
     }
 
+    private final View.OnLayoutChangeListener parentResized = new View.OnLayoutChangeListener() {
+        @Override public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+            if (!dragging && (r - l != or - ol || b - t != ob - ot)) place();
+        }
+    };
+
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        if (getParent() instanceof View) ((View) getParent()).addOnLayoutChangeListener(parentResized);
         if (getVisibility() == View.VISIBLE) post(tick);
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        if (getParent() instanceof View) ((View) getParent()).removeOnLayoutChangeListener(parentResized);
+        super.onDetachedFromWindow();
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {

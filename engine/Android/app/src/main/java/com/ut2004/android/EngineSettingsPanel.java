@@ -14,7 +14,7 @@ import java.util.Locale;
  */
 final class EngineSettingsPanel extends ContextWrapper {
     /** Results GameActivity handles when the menu closes. */
-    static final int RESUME = 0, QUIT = 1, RESTART = 2;
+    static final int RESUME = 0, QUIT = 1, RESTART = 2, FILES = 3;
 
     private final boolean french;
     private final GameSettingsMenu menu;
@@ -106,6 +106,19 @@ final class EngineSettingsPanel extends ContextWrapper {
     }
 
     private void game() {
+        menu.section(text("Menu du jeu", "Game menu"));
+        final boolean console = prefs.getBoolean(ConsoleMenu.PREF_ENABLED, false);
+        menu.button(console ? text("Passer au menu officiel", "Switch to the official menu")
+                : text("Passer au menu console", "Switch to the console menu"), () -> {
+            prefs.edit().putBoolean(ConsoleMenu.PREF_ENABLED, !console).apply();
+            menu.refresh();
+        });
+        menu.note(text("Menu officiel : celui d'UT2004, fait pour la souris (le curseur se déplace avec le stick). "
+                        + "Menu console : grandes entrées, croix et boutons A/B ou toucher, sans curseur ; il prend la place du menu officiel "
+                        + "à chaque fois que celui-ci s'ouvre (Start en partie, ou au démarrage).",
+                "Official menu: UT2004's own, made for a mouse (the cursor moves with the stick). "
+                        + "Console menu: big entries, D-pad and A/B buttons or touch, no cursor; it takes the place of the official menu "
+                        + "each time that one opens (Start during a match, or at launch)."));
         menu.section(text("Langue du jeu", "Game language"));
         final java.util.List<String> codes = GameLanguage.available(root);
         final String[] names = new String[codes.size() + 1];
@@ -132,7 +145,11 @@ final class EngineSettingsPanel extends ContextWrapper {
     private void data() {
         menu.section(text("Emplacement du jeu", "Game location"));
         menu.path(root.getAbsolutePath());
-        menu.note(text("Pour changer de fichiers ou de stockage, quittez le jeu : le lanceur (appui long sur l'icône → Réglages) propose la copie vers la mémoire interne ou la carte SD.",
-                "To change game data or storage, quit the game: the launcher (long-press the icon → Settings) copies the game to internal memory or the SD card."));
+        menu.button(text("Gérer les fichiers du jeu…", "Manage the game files…"), () ->
+                menu.confirm(text("Quitter la partie et ouvrir la gestion des fichiers du jeu ? Les fichiers actuels sont conservés.",
+                        "Leave the match and open the game files manager? The current files are kept."),
+                        text("Continuer", "Continue"), () -> { result = FILES; menu.dismiss(); }));
+        menu.note(text("Choisir un autre dossier, copier le jeu dans la mémoire interne ou sur la carte SD. Cet écran n'apparaît plus au lancement une fois le jeu trouvé : il s'ouvre d'ici, ou par appui long sur l'icône → Réglages.",
+                "Choose another folder, copy the game to internal memory or the SD card. That screen no longer appears at launch once the game is found: it opens from here, or by long-pressing the icon → Settings."));
     }
 }

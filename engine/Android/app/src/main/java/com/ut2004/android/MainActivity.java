@@ -203,7 +203,12 @@ public class MainActivity extends Activity {
         if (intent != null && intent.getBooleanExtra(EXTRA_RESTART, false)) {
             // The old game process needs a moment to end before a new one can start.
             ui.postDelayed(new Runnable() {
-                @Override public void run() { if (launcherShown && gameReady()) launchGame(); }
+                @Override public void run() {
+                    if (launcherShown && gameReady()) {
+                        launchGame();
+                        if (gameLaunched) finish();
+                    }
+                }
             }, 3000L);
         }
     }
@@ -360,8 +365,31 @@ public class MainActivity extends Activity {
         updateSetupBox();
         refreshStatusAsync();
         // The game is there: it starts by itself in a moment (a touch or key opens the settings instead).
-        if (gameReady() && !settingsRequested()) startCountdown();
+        // A newer release is offered first (the countdown only starts once the player has answered).
+        // Once the game folder is known this page is not shown at start: the game starts at once. It comes up when
+        // the game files are missing, from the "Settings" shortcut, and from the in-game menu's game data page.
+        final boolean direct = gameReady() && !settingsRequested();
+        if (direct) {
+            launcherPage = scroll;
+            setContentView(new View(this));
+        }
+        UpdateChecker.checkThen(this, UpdateChecker.currentBuild(), "UT2004", new Runnable() {
+            @Override public void run() {
+                if (!direct) return;
+                // After a restart asked by the game (a language change) its old process still has to end.
+                long wait = getIntent() != null && getIntent().getBooleanExtra(EXTRA_RESTART, false) ? 3000L : 0L;
+                ui.postDelayed(new Runnable() {
+                    @Override public void run() {
+                        launchGame();
+                        if (gameLaunched) finish();
+                        else if (launcherPage != null) setContentView(launcherPage); // it could not start: say why
+                    }
+                }, wait);
+            }
+        });
     }
+
+    private View launcherPage;
 
     private Button mkButton(LinearLayout col, String text) {
         Button b = new Button(this);
@@ -1002,8 +1030,9 @@ public class MainActivity extends Activity {
     /** The game's language: automatic (the device's), or one the game folder has texts for. */
     private void buildLanguageRow(LinearLayout col) {
         label(col, tr("Game language", "Langue du jeu"), 14f, 0xFFB8BCC2, 20);
-        File root = storageSwitch != null && storageSwitch.isChecked()
-                ? GameActivity.resolveExternalRoot(this) : GameActivity.internalRoot(this);
+        // The storage switch is set later: the folder the game will run from is decided here the same way.
+        boolean external = prefs().getBoolean(PREF_EXTERNAL, !GameActivity.hasGameTree(GameActivity.internalRoot(this)));
+        File root = external ? GameActivity.resolveExternalRoot(this) : GameActivity.internalRoot(this);
         final java.util.List<String> codes = GameLanguage.available(root);
         RadioGroup group = new RadioGroup(this);
         String saved = prefs().getString(GameLanguage.PREF_LANGUAGE, null);
@@ -1059,7 +1088,9 @@ public class MainActivity extends Activity {
             }
         });
         col.addView(group);
-        label(col, tr("For a device whose GPU draws the game wrong with the usual renderer. The game keeps the renderer ", "Pour un appareil dont le GPU affiche mal le jeu avec le rendu habituel. Le jeu garde le rendu ")
-                + "it last started with, also with \"The game's choice\".", 12f, 0xFF9AA0A8, 2);
+        label(col, tr("For a device whose GPU draws the game wrong with the usual renderer. The game keeps the renderer "
+                + "it last started with, also with \"The game's choice\".",
+                "Pour un appareil dont le GPU affiche mal le jeu avec le rendu habituel. Le jeu garde le rendu avec "
+                + "lequel il a démarré en dernier, y compris avec « Choix du jeu »."), 12f, 0xFF9AA0A8, 2);
     }
 }

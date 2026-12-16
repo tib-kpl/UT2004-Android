@@ -3,6 +3,8 @@
 
     <uses-feature android:glEsVersion="0x00020000" android:required="true" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The update offer (UpdateChecker) hands the downloaded APK to Android's installer. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Only for running the game in place from shared storage outside the app's own folder (/sdcard/UT2004,
          an SD card's UT2004): All files access, asked for then. A folder chosen with the folder picker and
          copied into internal storage, or a UT2004 folder in Android/data/com.ut2004.android/files, needs none. -->
