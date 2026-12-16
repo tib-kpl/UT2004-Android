@@ -9,6 +9,10 @@
 // Pathnames.
 #define PATH(s) appUnixPath( s )
 char* appUnixPath( const char* Path );
+// Same, and says from the cached directory listings whether the file is there (no system call for a miss), and whether it is a directory.
+char* appUnixPathProbe( const char* Path, int* Exists, int* IsDir );
+// Forget the cached listings: something was created, deleted or renamed.
+void appUnixPathFlushCache();
 
 // Networking.
 DWORD appGetLocalIP( void );

@@ -880,6 +880,32 @@ UBOOL UALAudioSubsystem::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 			else
 				return 0;
 		}
+#if defined(__ANDROID__)
+		if(ParseCommand(&Cmd,TEXT("REOPEN")))
+		{
+			// The audio route changed (a headset came or went). The OpenSL output was made for the old route and
+			// may stay on it or stall, so the device is reset: openal-soft drops its stream and makes a new one on
+			// whatever Android now plays to. Sources and buffers are kept.
+			if( !SoundDevice )
+				return 1;
+			typedef ALboolean (CDECL *FALCResetFunc)( ALCdevice* Device, const ALint* Attrs );
+			FALCResetFunc Reset = alcIsExtensionPresent( SoundDevice, (ALubyte*)"ALC_SOFT_HRTF" )
+				? (FALCResetFunc)alcGetProcAddress( SoundDevice, (ALubyte*)"alcResetDeviceSOFT" ) : NULL;
+			if( Reset )
+			{
+				// The attributes the device was made with (44100 Hz; HRTF as the player set it).
+				ALint Attrs[] = { ALC_FREQUENCY, 44100, 0x1992, UseHRTF ? 1 : 0, 0 };
+				debugf( TEXT("ALAudio: audio route changed, resetting the output (%s)"), Reset( SoundDevice, Attrs ) ? TEXT("ok") : TEXT("failed") );
+			}
+			else if( AlcDevicePause && AlcDeviceResume )
+			{
+				AlcDevicePause( SoundDevice );
+				AlcDeviceResume( SoundDevice );
+				debugf( TEXT("ALAudio: audio route changed, output restarted") );
+			}
+			return 1;
+		}
+#endif
 		return 0;
 	}
 #if SAVE_SOUNDS

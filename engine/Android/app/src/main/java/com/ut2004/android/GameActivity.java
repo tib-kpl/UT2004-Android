@@ -167,6 +167,10 @@ public class GameActivity extends SDLActivity {
         // pauses its OpenAL device; ULevel::Tick clamps the resume delta.)
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
+        // A headset connected or taken off during a match: the sound follows (see AudioRouteWatcher).
+        audioRoute = new AudioRouteWatcher(this);
+        audioRoute.start();
+
         // The whole screen is the game's: the window draws under the system bars, with no bar backgrounds of its
         // own. Without FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS the window of this legacy theme paints a black band over
         // the navigation bar's place (the home line) even while SDL's immersive mode hides the bar.
@@ -306,6 +310,14 @@ public class GameActivity extends SDLActivity {
             float full = moveFullTilt(p.getFloat(MainActivity.PREF_MOVE_FULL_TILT, MOVE_FULL_TILT_DP));
             touchOverlay.setMoveStick(full, moveDeadZone(p.getFloat(MainActivity.PREF_MOVE_DEAD_ZONE, MOVE_DEAD_ZONE_DP), full));
         }
+    }
+
+    private AudioRouteWatcher audioRoute;
+
+    @Override
+    protected void onDestroy() {
+        if (audioRoute != null) audioRoute.stop();
+        super.onDestroy();
     }
 
     // The gyro is read while the game is in front.

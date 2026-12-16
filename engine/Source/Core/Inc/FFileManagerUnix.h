@@ -158,6 +158,17 @@ protected:
 #endif
 
 
+// Android: a package is read through a 64 KB window with positioned reads. The stock reader's 1 KB buffer and
+// lseek() per jump turned loading into a million tiny trips, and on the SD card (FUSE) each one costs about a
+// millisecond when cold: 123 s to reach the menu, against 0.7 s from internal storage. Other platforms keep the stock reader.
+#if defined(__ANDROID__)
+#  define UE_READER_WINDOWED 1
+#  define UE_READER_BUFFER 65536
+#else
+#  define UE_READER_WINDOWED 0
+#  define UE_READER_BUFFER 1024
+#endif
+
 class FArchiveFileReader : public FArchive
 {
 public:
@@ -182,14 +193,27 @@ public:
 	void Precache( INT HintCount )
 	{
 		guardSlow(FArchiveFileReader::Precache);
+#if UE_READER_WINDOWED
+		// Already buffered (a Seek inside the window keeps it): nothing to read, Serialize refills at the window's end.
+		if( Pos>=BufferBase && Pos<BufferBase+BufferCount )
+			return;
+		BufferBase = Pos;
+		// Always up to the end of the aligned window, whatever the hint: the next objects of the package sit right
+		// behind this one, and on FUSE-backed storage (Android's SD card) one read is worth a millisecond.
+		BufferCount = Min( (INT)(ARRAY_COUNT(Buffer) - (Pos&(ARRAY_COUNT(Buffer)-1))), Size-Pos );
+		DOUBLE	StartTime	= appSeconds();
+		if( pread( File, Buffer, BufferCount, Pos ) != BufferCount )
+#else
 		checkSlow(Pos==BufferBase+BufferCount);
 		BufferBase = Pos;
 		BufferCount = Min( Min( HintCount, (INT)(ARRAY_COUNT(Buffer) - (Pos&(ARRAY_COUNT(Buffer)-1))) ), Size-Pos );
 		DOUBLE	StartTime	= appSeconds();
 		if( read( File, Buffer, BufferCount ) != BufferCount )
+#endif
 		{
 			ArIsError = 1;
 			if( Error ) Error->Logf( TEXT("read failed: BufferCount=%i errno=%d"), BufferCount, (int) errno );
+			BufferCount = 0;
 			return;
 		}
 		FLOAT	DeltaTime	= (FLOAT) (appSeconds() - StartTime);
@@ -202,6 +226,15 @@ public:
 		guard(FArchiveFileReader::Seek);
 		check(InPos>=0);
 		check(InPos<=Size);
+#if UE_READER_WINDOWED
+		// Reads are positioned (pread): no file offset to move, and a target inside the buffered window costs nothing.
+		if( InPos<BufferBase || InPos>BufferBase+BufferCount )
+		{
+			BufferBase  = InPos;
+			BufferCount = 0;
+		}
+		Pos = InPos;
+#else
 		if( lseek(File,InPos,SEEK_SET) == -1 )
 		{
 			ArIsError = 1;
@@ -210,6 +243,7 @@ public:
 		Pos         = InPos;
 		BufferBase  = Pos;
 		BufferCount = 0;
+#endif
 		unguard;
 	}
 	INT Tell()
@@ -239,13 +273,22 @@ public:
 			{
 				if( Length >= ARRAY_COUNT(Buffer) )
 				{
+#if UE_READER_WINDOWED
+					if( pread( File, V, Length, Pos )!=Length )
+#else
 					if( read( File, V, Length )!=Length )
+#endif
 					{
 						ArIsError = 1;
 						if( Error ) Error->Logf( TEXT("read failed: Length=%i errno=%i"), Length, (int) errno );
 					}
 					Pos += Length;
+#if UE_READER_WINDOWED
+					BufferBase  = Pos;
+					BufferCount = 0;
+#else
 					BufferBase += Length;
+#endif
 					return;
 				}
 				Precache( MAXINT );
@@ -272,7 +315,7 @@ protected:
 	INT				Pos;
 	INT				BufferBase;
 	INT				BufferCount;
-	BYTE			Buffer[1024];
+	BYTE			Buffer[UE_READER_BUFFER];
 };
 
 
@@ -439,7 +482,7 @@ public:
 
 	FArchive* CreateFileReader( const TCHAR* FakeFilename, DWORD Flags, FOutputDevice* Error )
 	{
-		guard(FFileManagerUnix::CreateFileReader);		
+		guard(FFileManagerUnix::CreateFileReader);
 
         if ( (FakeFilename == NULL) ||
              (appStrlen(FakeFilename) + appStrlen(BaseDir) >= PATH_MAX) )
@@ -455,16 +498,23 @@ public:
     		appStrcpy( tmp, BaseDir );
             appStrcat( tmp, FakeFilename );
             unixToANSI( ansipath, tmp );
-    		char* Filename = appUnixPath(ansipath);
-            if (!isdir(Filename))
+            int Exists, IsDir;
+    		char* Filename = appUnixPathProbe(ansipath, &Exists, &IsDir);
+            // Exists==0: the folder listing says it is not there, so no system call (see appUnixPath).
+            if (Exists==0)
+                ;
+            else if (Exists>0 ? !IsDir : !isdir(Filename))
     		    File = open(Filename, O_RDONLY | O_BINARY, S_IRUSR | S_IWUSR);
         }
 
         if ( File < 0 )  // not in homedir? try game dir.
         {
             unixToANSI( ansipath, FakeFilename );
-            char *Filename = appUnixPath(ansipath);
-            if (!isdir(Filename))
+            int Exists, IsDir;
+            char *Filename = appUnixPathProbe(ansipath, &Exists, &IsDir);
+            if (Exists==0)
+                ;
+            else if (Exists>0 ? !IsDir : !isdir(Filename))
 		        File = open(Filename, O_RDONLY | O_BINARY, S_IRUSR | S_IWUSR);
         }
 
@@ -488,7 +538,7 @@ public:
 	}
 	FArchive* CreateFileWriter( const TCHAR* FakeFilename, DWORD Flags, FOutputDevice* Error )
 	{	
-		guard(FFileManagerUnix::CreateFileWriter);
+		guard(FFileManagerUnix::CreateFileWriter); appUnixPathFlushCache();
 
         if ( (FakeFilename == NULL) ||
              (appStrlen(FakeFilename) + appStrlen(BaseDir) >= PATH_MAX) )
@@ -542,7 +592,8 @@ public:
 		unguard;
 	}
 	UBOOL Delete( const TCHAR* FakeFilename, UBOOL RequireExists=0, UBOOL EvenReadOnly=0 )
-	{	       
+	{
+		appUnixPathFlushCache();	       
 		guard(FFileManagerUnix::Delete);
 
         if ( (FakeFilename == NULL) ||
@@ -593,7 +644,7 @@ public:
 	}
 	UBOOL MakeDirectory( const TCHAR* FakePath, UBOOL Tree=0 )
 	{
-		guard(FFileManagerUnix::MakeDirectory);
+		guard(FFileManagerUnix::MakeDirectory); appUnixPathFlushCache();
 
         if ( (FakePath == NULL) ||
              (appStrlen(FakePath) + appStrlen(BaseDir) >= PATH_MAX) )
@@ -613,7 +664,7 @@ public:
 	}
 	UBOOL DeleteDirectory( const TCHAR* FakePath, UBOOL RequireExists=0, UBOOL Tree=0 )
 	{
-		guard(FFileManagerUnix::DeleteDirectory);
+		guard(FFileManagerUnix::DeleteDirectory); appUnixPathFlushCache();
 
         if ( (FakePath == NULL) ||
              (appStrlen(FakePath) + appStrlen(BaseDir) >= PATH_MAX) )
@@ -877,7 +928,14 @@ protected:
 			// File or directory, as asked.
 			char Full[PATH_MAX];
 			snprintf( Full, sizeof(Full), "%s%s", Path, Direntp->d_name );
-			UBOOL IsDir = isdir( Full );
+			// readdir() already says what it is; a stat() per entry costs a round trip on FUSE storage.
+			UBOOL IsDir;
+#ifdef DT_DIR
+			if( Direntp->d_type == DT_DIR ) IsDir = 1;
+			else if( Direntp->d_type == DT_REG ) IsDir = 0;
+			else
+#endif
+				IsDir = isdir( Full );
 			if( IsDir ? Directories : Files )
 				new(Result)FString(Direntp->d_name);
 		}

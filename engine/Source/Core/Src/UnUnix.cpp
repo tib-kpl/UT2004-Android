@@ -3572,49 +3572,206 @@ static bool find_alternate_filecase(char *Path)
 
 
 // Convert pathname to Unix format.
-char* appUnixPath( const char* Path )
+//
+// With __FILE_NOCASE the letters of every component are matched to what is on disk. That used to cost an
+// opendir()/readdir() of the folder for each file that was not there under the exact name, and the engine probes
+// many (a localized ".frt_u" beside each package, a package in every Paths folder): 300 misses in the first 400
+// opens. On Android's SD card (FUSE) each one took about 50 ms, so the menu came after two minutes. Now every folder
+// is listed once and kept, and a miss is answered from the listing.
+#if __FILE_NOCASE
+struct FUnixDirEntry { char* Lower; char* Real; int IsDir; };
+struct FUnixDir
 {
-	guard(appUnixPath);
+	char*			Key;		// the folder as written in the path (relative or absolute)
+	FUnixDirEntry*	Entries;	// sorted by Lower
+	int				Num;
+	double			Listed;		// when
+};
+static FUnixDir*		GUnixDirs = NULL;
+static int				GNumUnixDirs = 0;
+static int				GMaxUnixDirs = 0;
+static pthread_mutex_t	GUnixDirLock = PTHREAD_MUTEX_INITIALIZER;
+// A miss in a listing older than this is checked again against the disk (something may have been added).
+static const double		UnixDirRecheck = 2.0;
+
+static double UnixNow()
+{
+	struct timespec Ts;
+	clock_gettime( CLOCK_MONOTONIC, &Ts );
+	return Ts.tv_sec + Ts.tv_nsec * 1e-9;
+}
+
+static int UnixEntryCompare( const void* A, const void* B )
+{
+	return strcmp( ((const FUnixDirEntry*)A)->Lower, ((const FUnixDirEntry*)B)->Lower );
+}
+
+static void UnixDirFree( FUnixDir& D )
+{
+	for( int i=0; i<D.Num; i++ ) { free( D.Entries[i].Lower ); free( D.Entries[i].Real ); }
+	free( D.Entries );
+	D.Entries = NULL;
+	D.Num = 0;
+}
+
+static void UnixDirList( FUnixDir& D )
+{
+	UnixDirFree( D );
+	D.Listed = UnixNow();
+	DIR* Dir = opendir( D.Key[0] ? D.Key : "." );
+	if( !Dir )
+		return;
+	int Max = 64;
+	D.Entries = (FUnixDirEntry*)malloc( Max * sizeof(FUnixDirEntry) );
+	struct dirent* Ent;
+	while( (Ent = readdir( Dir )) != NULL )
+	{
+		if( D.Num == Max )
+		{
+			Max *= 2;
+			D.Entries = (FUnixDirEntry*)realloc( D.Entries, Max * sizeof(FUnixDirEntry) );
+		}
+		FUnixDirEntry& E = D.Entries[D.Num++];
+		E.Real = strdup( Ent->d_name );
+		E.Lower = strdup( Ent->d_name );
+		for( char* c = E.Lower; *c; c++ ) *c = (char)tolower( (unsigned char)*c );
+#ifdef DT_DIR
+		E.IsDir = Ent->d_type == DT_DIR;
+#else
+		E.IsDir = 0;
+#endif
+	}
+	closedir( Dir );
+	qsort( D.Entries, D.Num, sizeof(FUnixDirEntry), UnixEntryCompare );
+}
+
+static FUnixDir* UnixDirGet( const char* Key )
+{
+	for( int i=0; i<GNumUnixDirs; i++ )
+		if( strcmp( GUnixDirs[i].Key, Key )==0 )
+			return &GUnixDirs[i];
+	if( GNumUnixDirs == GMaxUnixDirs )
+	{
+		GMaxUnixDirs = GMaxUnixDirs ? GMaxUnixDirs * 2 : 32;
+		GUnixDirs = (FUnixDir*)realloc( GUnixDirs, GMaxUnixDirs * sizeof(FUnixDir) );
+	}
+	FUnixDir& D = GUnixDirs[GNumUnixDirs++];
+	D.Key = strdup( Key );
+	D.Entries = NULL;
+	D.Num = 0;
+	UnixDirList( D );
+	return &D;
+}
+
+// The entry of Lower in D: the exact-case one when two names differ only by case.
+static FUnixDirEntry* UnixDirFind( FUnixDir& D, const char* Name, const char* Lower )
+{
+	int Lo = 0, Hi = D.Num - 1, First = -1;
+	while( Lo <= Hi )
+	{
+		int Mid = (Lo + Hi) / 2;
+		int C = strcmp( D.Entries[Mid].Lower, Lower );
+		if( C < 0 ) Lo = Mid + 1;
+		else if( C > 0 ) Hi = Mid - 1;
+		else { First = Mid; Hi = Mid - 1; }
+	}
+	if( First < 0 )
+		return NULL;
+	for( int i = First; i < D.Num && strcmp( D.Entries[i].Lower, Lower )==0; i++ )
+		if( strcmp( D.Entries[i].Real, Name )==0 )
+			return &D.Entries[i];
+	return &D.Entries[First];
+}
+
+void appUnixPathFlushCache()
+{
+	pthread_mutex_lock( &GUnixDirLock );
+	for( int i=0; i<GNumUnixDirs; i++ ) { UnixDirFree( GUnixDirs[i] ); free( GUnixDirs[i].Key ); }
+	free( GUnixDirs );
+	GUnixDirs = NULL;
+	GNumUnixDirs = GMaxUnixDirs = 0;
+	pthread_mutex_unlock( &GUnixDirLock );
+}
+
+// Rewrites Path (slashes already Unix) with the case found on disk. Returns 0 when a component is missing (the rest
+// is left as written), 1 otherwise; *IsDir tells whether what it names is a directory.
+static int UnixResolveCase( char* Path, int* IsDir )
+{
+	char Out[1024];
+	int OutLen = 0, Found = 1;
+	const char* p = Path;
+	Out[0] = 0;
+	*IsDir = 1;
+	if( *p=='/' ) { Out[0]='/'; Out[1]=0; OutLen=1; p++; }
+	pthread_mutex_lock( &GUnixDirLock );
+	while( *p )
+	{
+		const char* End = strchr( p, '/' );
+		int Len = End ? (int)(End - p) : (int)strlen( p );
+		char Comp[256], Lower[256];
+		const char* Real = Comp;
+		if( Len >= (int)sizeof(Comp) || OutLen + Len + 2 >= (int)sizeof(Out) )
+		{
+			pthread_mutex_unlock( &GUnixDirLock );
+			return -1;	// too long to bother: left as written, existence unknown
+		}
+		memcpy( Comp, p, Len ); Comp[Len] = 0;
+		if( Len==0 || strcmp(Comp,".")==0 || strcmp(Comp,"..")==0 || strpbrk(Comp,"*?") )
+		{
+			// nothing to match (a wildcard is FindFiles' business)
+		}
+		else if( Found )
+		{
+			for( int i=0; i<=Len; i++ ) Lower[i] = (char)tolower( (unsigned char)Comp[i] );
+			FUnixDir* D = UnixDirGet( OutLen ? Out : "." );
+			FUnixDirEntry* E = UnixDirFind( *D, Comp, Lower );
+			if( !E && UnixNow() - D->Listed > UnixDirRecheck )
+			{
+				UnixDirList( *D );	// asked for something that was not there: look again, at most every 2 s
+				E = UnixDirFind( *D, Comp, Lower );
+			}
+			if( E ) { Real = E->Real; *IsDir = E->IsDir; }
+			else Found = 0;
+		}
+		if( OutLen && Out[OutLen-1] != '/' ) Out[OutLen++] = '/';
+		int RealLen = (int)strlen( Real );
+		memcpy( Out + OutLen, Real, RealLen );
+		OutLen += RealLen;
+		Out[OutLen] = 0;
+		if( !End )
+			break;
+		p = End + 1;	// after a missing component the rest is appended as written
+	}
+	pthread_mutex_unlock( &GUnixDirLock );
+	strcpy( Path, Out );
+	return Found;
+}
+#else
+void appUnixPathFlushCache() {}
+#endif
+
+char* appUnixPathProbe( const char* Path, int* Exists, int* IsDir )
+{
+	guard(appUnixPathProbe);
 	static char UnixPath[1024];
 	char* Cur = UnixPath;
 	strncpy( UnixPath, Path, 1024 );
-    UnixPath[1023] = '\0';
-
+	UnixPath[1023] = '\0';
 	while( Cur = strchr( Cur, '\\' ) )
 		*Cur = '/';
-
+	int Dir = 0, Found = -1;
 #if __FILE_NOCASE
-    // fast rejection: only check this if the current path doesn't exist...
-    if (access(UnixPath, F_OK) != 0)
-    {
-        Cur = UnixPath;
-        if (*Cur == '/')
-            Cur++;
-
-        bool keep_looking = true;
-        while (keep_looking)
-        {
-            Cur = strchr( Cur, '/' );
-            if (Cur != NULL)
-                *Cur = '\0';  // null-terminate so we have this chunk of path.
-
-            // do insensitive check only if the current path doesn't exist...
-            if (access(UnixPath, F_OK) != 0)
-                keep_looking = find_alternate_filecase(UnixPath);
-
-            if (Cur == NULL)
-                keep_looking = false;
-            else
-            {
-                *Cur = '/';   // reset string for next check.
-                Cur++;
-            }
-        }
-    }
+	Found = UnixResolveCase( UnixPath, &Dir );
 #endif
-
+	if( Exists ) *Exists = Found;	// -1: not known (no listing to ask)
+	if( IsDir ) *IsDir = Dir;
 	return UnixPath;
 	unguard;
+}
+
+char* appUnixPath( const char* Path )
+{
+	return appUnixPathProbe( Path, NULL, NULL );
 }
 
 
