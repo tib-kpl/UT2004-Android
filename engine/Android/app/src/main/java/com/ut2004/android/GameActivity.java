@@ -265,7 +265,7 @@ public class GameActivity extends SDLActivity {
     private String progressSeen = "";       // what the engine last said while connecting or downloading, and when it changed
     private long progressChangedAt;
     private int joinToken;
-    private boolean loading, loadingMap, loadingSawMenuClose;
+    private boolean loading, loadingMap, loadingSawMenuClose, loaderHold;
     private long loadingSince;
     private String loadingServer, lastProgress = "";
     private String joinedServer, netNote = "";   // the server of the match now played over the network, and the engine's last words
@@ -352,9 +352,22 @@ public class GameActivity extends SDLActivity {
         loader.setVisibility(View.VISIBLE);
     }
 
+    /**
+     * After a match ends or is left, the game opens its own menu on the entry level: this screen hides it until the console
+     * menu is up (no glimpse of the official menu). Not used when the console menu is off.
+     */
+    private void coverUntilConsoleMenu() {
+        if (loading || !launcherPrefs().getBoolean(ConsoleMenu.PREF_ENABLED, false)) return;
+        showLoader(false, null);
+        boolean french = "fr".equalsIgnoreCase(Locale.getDefault().getLanguage());
+        loaderText.setText(french ? "RETOUR AU MENU…" : "BACK TO THE MENU…");
+        loaderHold = true;
+    }
+
     private void hideLoader() {
         if (!loading) return;
         loading = false;
+        loaderHold = false;
         if (loader != null) {
             loader.animate().alpha(0f).setDuration(350L).withEndAction(new Runnable() {
                 @Override public void run() { if (!loading) loader.setVisibility(View.GONE); }
@@ -366,6 +379,12 @@ public class GameActivity extends SDLActivity {
     private void updateLoader(boolean gui, boolean inMatch) {
         if (!loading) return;
         long waited = SystemClock.uptimeMillis() - loadingSince;
+        if (loaderHold) {
+            // Held until the console menu is up (or a match runs again, or something went wrong).
+            // (the engine takes a moment to leave the match after "disconnect": inMatch is still true at first)
+            if ((inMatch && waited > 3000L) || waited > 8000L || (waited > 300L && consoleMenu != null && consoleMenu.isShowing())) hideLoader();
+            return;
+        }
         // What the engine says it is doing (connecting, downloading a map, the reason it gave up).
         String progress = "";
         try { progress = nativeProgress(); } catch (Throwable t) { /* bridge not loaded */ }
@@ -752,6 +771,7 @@ public class GameActivity extends SDLActivity {
         }
         if (wasInMatch && !matchNow) {
             consoleSuppressed = false;
+            coverUntilConsoleMenu();
             if (joinedServer != null) {
                 // A match joined over the network is over: if the engine gave a reason (connection lost, kicked...), the player is told.
                 String said = "";
@@ -791,6 +811,7 @@ public class GameActivity extends SDLActivity {
             @Override public void exec(String command) {
                 consoleSuppressed = true;
                 if (command.startsWith("androidmenu ")) pageOpened = true;
+                if (command.equals("disconnect")) coverUntilConsoleMenu();
                 if (command.startsWith("start ")) showLoader(true, null);
                 if (command.startsWith("open ")) {
                     // "open DM-Map?..." is a local map; "open 1.2.3.4:7777?password=..." is a server (address without the password).

@@ -735,7 +735,24 @@ final class ConsoleMenu extends Dialog {
                 }
                 String[] names = french ? Campaign.LADDERS_FR : Campaign.LADDERS_EN;
                 final List<Campaign.Ladder> replayable = new ArrayList<Campaign.Ladder>();
-                String file = null;
+                // The next match is the one of the ladder played last, while it has matches left; else of the first open ladder.
+                int lastPlayed = host.prefs().getInt("tourLast_" + s.name, -1);
+                Campaign.Ladder next = null;
+                for (Campaign.Ladder l : s.ladders) {
+                    boolean open = l.rung >= 0 && !(l.length > 0 && l.rung >= l.length);
+                    if (!open) continue;
+                    if (next == null || l.id == lastPlayed) next = l;
+                    if (l.id == lastPlayed) break;
+                }
+                tourProfile = s.name;
+                if (next != null) {
+                    String what = Campaign.pretty(next.level) + (next.enemy.isEmpty() || next.enemy.indexOf('.') >= 0 ? "" : " vs " + next.enemy);
+                    final Campaign.Ladder go = next;
+                    infoRow(text("▶ Prochain match", "▶ Next match"), what, GOLD, new Runnable() {
+                        @Override public void run() { playLadder(go); }
+                    });
+                    nextRow = rows.size() - 1;
+                } else nextRow = -1;
                 for (final Campaign.Ladder l : s.ladders) {
                     String name = l.id < names.length ? names[l.id] : "Ladder " + l.id;
                     if (l.rung < 0) {
@@ -745,9 +762,9 @@ final class ConsoleMenu extends Dialog {
                     final boolean done = l.length > 0 && l.rung >= l.length;
                     if (l.rung > 0) replayable.add(l);
                     String value = done ? text("terminé", "completed")
-                            : (l.rung + 1) + "/" + l.length + "  " + Campaign.pretty(l.level)
+                            : text("match ", "match ") + (l.rung + 1) + "/" + l.length + "  " + Campaign.pretty(l.level)
                                     + (l.prize > 0 ? "  " + money(l.entryFee) + " → " + money(l.prize) : "");
-                    infoRow(name, value, done ? 0xFF9FB4E0 : GOLD, done ? null : new Runnable() {
+                    infoRow(l == next ? "▶ " + name : name, value, done ? 0xFF9FB4E0 : GOLD, done ? null : new Runnable() {
                         @Override public void run() { playLadder(l); }
                     });
                 }
@@ -763,9 +780,8 @@ final class ConsoleMenu extends Dialog {
                     for (String m : s.roster) { if (sb.length() > 0) sb.append(", "); sb.append(m); }
                     infoRow(text("Équipe", "Team roster"), sb.toString(), 0xFF9FB4E0, null);
                 }
-                // The focus: the first open ladder (the next match); the replay rows only when nothing else is open.
-                int first = -1;
-                for (int i = 0; i < replayFrom && first < 0; i++) if (rows.get(i).click != null) first = i;
+                // The focus: the next match; failing that the replay rows.
+                int first = nextRow;
                 if (first < 0) for (int i = replayFrom; i < rows.size(); i++) if (rows.get(i).click != null) { first = i; break; }
                 if (first < 0) first = 0;
                 select(first);
@@ -774,6 +790,8 @@ final class ConsoleMenu extends Dialog {
     }
 
     private Campaign.Ladder replayLadder;
+    private String tourProfile = "";
+    private int nextRow = -1;
 
     /** The matches of a ladder already played: one can be played again (the ladder does not move on for it). */
     private void buildTourReplay() {
@@ -809,6 +827,7 @@ final class ConsoleMenu extends Dialog {
 
     private void playLadder(Campaign.Ladder l, int rung) {
         waiting(text("Préparation du match…", "Preparing the match…"));
+        if (rung < 0 && !tourProfile.isEmpty()) host.prefs().edit().putInt("tourLast_" + tourProfile, l.id).apply();
         campaign("play\t" + l.id + "\t" + Campaign.hireList(host.gameRoot()) + (rung >= 0 ? "\t" + rung : ""), new Answer() {
             @Override public void got(String answer) {
                 String[] f = answer.trim().split("\t");
