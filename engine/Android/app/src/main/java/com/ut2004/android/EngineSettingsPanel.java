@@ -52,8 +52,11 @@ final class EngineSettingsPanel extends ContextWrapper {
 
     private void display() {
         menu.section(text("Préréglage de performances", "Performance preset"));
-        menu.choice(text("Préréglage", "Preset"), new String[]{text("— choisir —", "— choose —"), text("Qualité", "Quality"),
-                        text("Équilibré", "Balanced"), text("Économe", "Light")}, 0, 0, this::applyPreset);
+        menu.choice(text("Préréglage", "Preset"), new String[]{text("Personnalisé", "Custom"), text("Qualité", "Quality"),
+                        text("Équilibré", "Balanced"), text("Économe", "Light")}, detectPreset(), 0, index -> {
+                    applyPreset(index);
+                    if (index > 0) menu.refresh();   // the other rows show what the preset set
+                });
         menu.note(text("Règle d'un coup la résolution, les textures, le filtrage et les effets (halos, ombres, impacts, météo). "
                         + "Qualité : tout au maximum. Équilibré : 75 %, textures hautes, filtrage 4x, sans ombres projetées. "
                         + "Économe : 66 %, textures normales, sans filtrage ni effets. Prend effet au prochain lancement ; "
@@ -72,7 +75,7 @@ final class EngineSettingsPanel extends ContextWrapper {
         for (int i = 0; i < percents.length; i++)
             names[i] = percents[i] + " %  (" + (dm.widthPixels * percents[i] / 100) + "×" + (dm.heightPixels * percents[i] / 100) + ")";
         menu.choice(text("Résolution du jeu", "Game resolution"), names, at, 0,
-                index -> prefs.edit().putInt(GameActivity.PREF_RENDER_SCALE, percents[index]).apply());
+                index -> prefs.edit().putInt(GameActivity.PREF_RENDER_SCALE, percents[index]).commit());
         menu.note(text("Le jeu dessine moins de pixels et Android étire l'image sur l'écran : plus fluide sur une console faible, un peu moins net. "
                         + "Prend effet au prochain lancement du jeu.",
                 "The game draws fewer pixels and Android stretches the picture to the screen: smoother on a weak console, a little less sharp. "
@@ -83,7 +86,7 @@ final class EngineSettingsPanel extends ContextWrapper {
         for (int i = 0; i < caps.length; i++) if (caps[i] == capNow) capAt = i;
         String[] capNames = {text("Sans limite", "Unlimited"), "30 FPS", "45 FPS", "60 FPS", "90 FPS"};
         menu.choice(text("Limiter les images par seconde", "Frame rate limit"), capNames, capAt, 0,
-                index -> prefs.edit().putInt(GameActivity.PREF_FPS_CAP, caps[index]).apply());
+                index -> prefs.edit().putInt(GameActivity.PREF_FPS_CAP, caps[index]).commit());
         menu.choice(text("Performances soutenues", "Sustained performance"), new String[]{text("Non", "No"), text("Oui", "Yes")},
                 prefs.getBoolean(GameActivity.PREF_SUSTAINED, false) ? 1 : 0, 0,
                 index -> prefs.edit().putBoolean(GameActivity.PREF_SUSTAINED, index == 1).apply());
@@ -104,21 +107,39 @@ final class EngineSettingsPanel extends ContextWrapper {
                         + "Drag it with a finger to place it anywhere; its place and state are kept for the next starts."));
     }
 
+    private static final int[] PRESET_SCALE = {100, 75, 66};
+    private static final String[] PRESET_TEX = {"UltraHigh", "High", "Normal"}, PRESET_ANISO = {"16.0", "4.0", "1.0"},
+            PRESET_DECALS = {"True", "True", "False"}, PRESET_CORONAS = {"True", "True", "False"},
+            PRESET_SHADOWS = {"True", "False", "False"}, PRESET_WEATHER = {"True", "True", "False"};
+
+    private boolean same(GameSettings.Setting setting, String wanted) {
+        String now = GameSettings.current(prefs, root, setting);
+        if (now.equalsIgnoreCase(wanted)) return true;
+        try { return Math.abs(Double.parseDouble(now) - Double.parseDouble(wanted)) < 0.01; } catch (NumberFormatException e) { return false; }
+    }
+
+    /** The preset the settings now match (1 Quality, 2 Balanced, 3 Light), else 0: custom. */
+    private int detectPreset() {
+        int scale = prefs.getInt(GameActivity.PREF_RENDER_SCALE, 100);
+        for (int k = 0; k < PRESET_SCALE.length; k++)
+            if (scale == PRESET_SCALE[k] && same(GameSettings.TEXTURES, PRESET_TEX[k]) && same(GameSettings.ANISOTROPY, PRESET_ANISO[k])
+                    && same(GameSettings.DECALS, PRESET_DECALS[k]) && same(GameSettings.CORONAS, PRESET_CORONAS[k])
+                    && same(GameSettings.PROJECTORS, PRESET_SHADOWS[k]) && same(GameSettings.WEATHER, PRESET_WEATHER[k]))
+                return k + 1;
+        return 0;
+    }
+
     /** 1 Quality, 2 Balanced, 3 Light: resolution (this panel) and the game's own display settings (kept for the next starts). */
     private void applyPreset(int index) {
         if (index < 1) return;
-        int[] scale = {100, 75, 66};
-        String[] tex = {"UltraHigh", "High", "Normal"}, aniso = {"16.0", "4.0", "1.0"};
-        String[] decals = {"True", "True", "False"}, coronas = {"True", "True", "False"}, shadows = {"True", "False", "False"},
-                weather = {"True", "True", "False"};
         int k = index - 1;
-        prefs.edit().putInt(GameActivity.PREF_RENDER_SCALE, scale[k]).apply();
-        GameSettings.keep(prefs, GameSettings.TEXTURES, tex[k]);
-        GameSettings.keep(prefs, GameSettings.ANISOTROPY, aniso[k]);
-        GameSettings.keep(prefs, GameSettings.DECALS, decals[k]);
-        GameSettings.keep(prefs, GameSettings.CORONAS, coronas[k]);
-        GameSettings.keep(prefs, GameSettings.PROJECTORS, shadows[k]);
-        GameSettings.keep(prefs, GameSettings.WEATHER, weather[k]);
+        prefs.edit().putInt(GameActivity.PREF_RENDER_SCALE, PRESET_SCALE[k]).commit();
+        GameSettings.keep(prefs, GameSettings.TEXTURES, PRESET_TEX[k]);
+        GameSettings.keep(prefs, GameSettings.ANISOTROPY, PRESET_ANISO[k]);
+        GameSettings.keep(prefs, GameSettings.DECALS, PRESET_DECALS[k]);
+        GameSettings.keep(prefs, GameSettings.CORONAS, PRESET_CORONAS[k]);
+        GameSettings.keep(prefs, GameSettings.PROJECTORS, PRESET_SHADOWS[k]);
+        GameSettings.keep(prefs, GameSettings.WEATHER, PRESET_WEATHER[k]);
     }
 
     private void controls() {
