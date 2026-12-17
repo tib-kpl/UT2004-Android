@@ -73,6 +73,14 @@ final class EngineSettingsPanel extends ContextWrapper {
             names[i] = percents[i] + " %  (" + (dm.widthPixels * percents[i] / 100) + "×" + (dm.heightPixels * percents[i] / 100) + ")";
         menu.choice(text("Résolution du jeu", "Game resolution"), names, at, 0,
                 index -> prefs.edit().putInt(GameActivity.PREF_RENDER_SCALE, percents[index]).apply());
+        String[] methods = {text("Étirement Android", "Android stretch"), text("Bicubique", "Bicubic"),
+                text("Bicubique + netteté", "Bicubic + sharpening")};
+        menu.choice(text("Mise à l'échelle", "Upscaling"), methods, prefs.getInt(GameActivity.PREF_UPSCALE, 0), 0,
+                index -> prefs.edit().putInt(GameActivity.PREF_UPSCALE, index).apply());
+        menu.note(text("Comment l'image réduite est agrandie : Android l'étire simplement (rapide), ou le jeu l'agrandit avec un filtre bicubique, "
+                        + "avec ou sans renforcement de netteté (proche de FSR 1 ; ce n'est pas le FSR d'AMD lui-même). Sans effet à 100 %.",
+                "How the reduced picture is enlarged: Android just stretches it (fast), or the game enlarges it with a bicubic filter, "
+                        + "with or without sharpening (close to FSR 1; it is not AMD's FSR itself). No effect at 100%."));
         menu.note(text("Le jeu dessine moins de pixels et Android étire l'image sur l'écran : plus fluide sur une console faible, un peu moins net. "
                         + "Prend effet au prochain lancement du jeu.",
                 "The game draws fewer pixels and Android stretches the picture to the screen: smoother on a weak console, a little less sharp. "

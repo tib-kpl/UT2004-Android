@@ -54,6 +54,12 @@ static void BorderlessSize( SDL_Window* Window, INT& X, INT& Y )
 #endif
 
 #if defined(__ANDROID__)
+// Percent of the drawable the game draws at when the render device upscales (GL4ESRenderDevice.cpp), else 100.
+extern int GAndroidUpscalePercent;
+static INT UpscaledSize( INT Native ) { return GAndroidUpscalePercent < 100 ? Max<INT>( 64, Native * GAndroidUpscalePercent / 100 ) : Native; }
+#endif
+
+#if defined(__ANDROID__)
 // Android touch overlay glue. The Java on-screen overlay runs on the UI
 // thread and cannot touch the engine directly; it writes intent through the JNI
 // functions below and USDL2Viewport::UpdateInput (engine thread) drains it once
@@ -1572,8 +1578,8 @@ UBOOL USDL2Viewport::ResizeViewport( DWORD NewBlitFlags, INT InNewX, INT InNewY,
         {
             NewX  = DrawW;
             NewY  = DrawH;
-            SizeX = DrawW;
-            SizeY = DrawH;
+            SizeX = UpscaledSize( DrawW );
+            SizeY = UpscaledSize( DrawH );
         }
     }
 #endif
@@ -1801,6 +1807,17 @@ void USDL2Viewport::UpdateInput( UBOOL Reset, FLOAT DeltaSeconds )
             case SDL_WINDOWEVENT_RESIZED:
                 SizeX = Ev.window.data1;
                 SizeY = Ev.window.data2;
+#if defined(__ANDROID__)
+                if( RenDev && SizeX > 0 && SizeY > 0 )
+                {
+                    // Native size to the device, the drawing size to the engine.
+                    const INT NativeX = SizeX, NativeY = SizeY;
+                    SizeX = UpscaledSize( NativeX );
+                    SizeY = UpscaledSize( NativeY );
+                    RenDev->SetRes( this, NativeX, NativeY, BlitFlags & BLIT_Fullscreen );
+                    break;
+                }
+#endif
 #if defined(__EMSCRIPTEN__) && defined(__EMSCRIPTEN_PTHREADS__)
                 // The canvas's device-pixel size, not the CSS size SDL reports.
                 ufrontCanvasDevicePixelSize( SizeX, SizeY );
@@ -1947,6 +1964,19 @@ void USDL2Viewport::UpdateInput( UBOOL Reset, FLOAT DeltaSeconds )
             {
                 WindowsMouseX = Ev.motion.x;
                 WindowsMouseY = Ev.motion.y;
+#if defined(__ANDROID__)
+                if( GAndroidUpscalePercent < 100 )
+                {
+                    // The window is native, the engine's screen smaller: the cursor is mapped into the engine's.
+                    int WinW = 0, WinH = 0;
+                    SDL_GetWindowSize( Window, &WinW, &WinH );
+                    if( WinW > 0 && WinH > 0 )
+                    {
+                        WindowsMouseX = Ev.motion.x * (INT)SizeX / WinW;
+                        WindowsMouseY = Ev.motion.y * (INT)SizeY / WinH;
+                    }
+                }
+#endif
             }
             else
             {

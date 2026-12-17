@@ -99,6 +99,8 @@ void UGL4ESRenderDevice::StaticConstructor()
 	new(GetClass(),TEXT("NumAASamples"),		RF_Public)UIntProperty  ( CPP_PROPERTY(NumAASamples        ), TEXT("Options"), CPF_Config );
 	new(GetClass(),TEXT("MultisampleHint"),		RF_Public)UIntProperty  ( CPP_PROPERTY(MultisampleHint     ), TEXT("Options"), CPF_Config );
 	new(GetClass(),TEXT("LevelOfAnisotropy"),	RF_Public)UFloatProperty( CPP_PROPERTY(LevelOfAnisotropy   ), TEXT("Options"), CPF_Config );
+	new(GetClass(),TEXT("UpscaleMode"),			RF_Public)UIntProperty  ( CPP_PROPERTY(UpscaleMode         ), TEXT("Options"), CPF_Config );
+	new(GetClass(),TEXT("UpscalePercent"),		RF_Public)UIntProperty  ( CPP_PROPERTY(UpscalePercent      ), TEXT("Options"), CPF_Config );
 	new(GetClass(),TEXT("UseHardwareGamma"),	RF_Public)UBoolProperty ( CPP_PROPERTY(UseHardwareGamma    ), TEXT("Options"), CPF_Config );
 	new(GetClass(),TEXT("UseRenderTargets"),	RF_Public)UBoolProperty	( CPP_PROPERTY(UseRenderTargets    ), TEXT("Options"), CPF_Config );
 	new(GetClass(),TEXT("UsePixelShaders"),		RF_Public)UBoolProperty ( CPP_PROPERTY(UsePixelShaders     ), TEXT("Options"), CPF_Config );
@@ -125,6 +127,10 @@ void UGL4ESRenderDevice::StaticConstructor()
 	MaxTextureUnits					= 8;		// clamped to the real GL limit at init
 	UseTrilinear					= 1;
 	LevelOfAnisotropy				= 16.f;		// max; the driver clamps to what the GPU offers
+	UpscaleMode						= 0;
+	UpscalePercent					= 100;
+	UpFbo = UpTex = UpDepth = UpProgram = 0;
+	UpW = UpH = 0;
 	VARSize							= 32;
 	UseRenderTargets				= 1;
 	DetailTexMipBias				= 0.f;
@@ -367,6 +373,8 @@ void UGL4ESRenderDevice::Exit(UViewport* Viewport)
 }
 
 
+int GAndroidUpscalePercent = 100;   // percent of the drawable the viewport is when upscaling (read by SDL2Viewport.cpp)
+
 //
 // UGL4ESRenderDevice::SetRes
 //
@@ -397,6 +405,9 @@ UBOOL UGL4ESRenderDevice::SetRes(UViewport* Viewport,INT NewX,INT NewY,UBOOL Ful
 	// Unset resolution.
 	if( ValidContext )
 		UnSetRes( 0 );
+	UpFbo = UpTex = UpDepth = UpProgram = 0;	// objects of the context just gone
+	UpW = UpH = 0;
+	GAndroidUpscalePercent = ( UpscaleMode > 0 && UpscalePercent >= 30 && UpscalePercent < 100 ) ? UpscalePercent : 100;
 
 	// Hint is: 0 == GL_DONT_CARE, 1 == GL_FASTEST, 2 == GL_NICEST.  --ryan.
 	MultisampleHint    = Max(MultisampleHint, 0);
@@ -1411,6 +1422,161 @@ UBOOL UGL4ESRenderDevice::Exec(const TCHAR* Cmd,FOutputDevice& Ar)
 
 
 //
+// Upscaling: the frame is drawn into an offscreen target smaller than the drawable and scaled up in Present.
+//
+
+UBOOL UGL4ESRenderDevice::UpscaleActive()
+{
+	return UpscaleMode > 0 && GAndroidUpscalePercent < 100 && SUPPORTS_GL_EXT_framebuffer_object && SUPPORTS_GL_ARB_shader_objects;
+}
+
+static GLuint UpscaleBuildProgram( UGL4ESRenderDevice* R )
+{
+	static const ANSICHAR* VS =
+		"#version 120\n"
+		"void main(){ gl_Position = gl_Vertex; gl_TexCoord[0] = gl_MultiTexCoord0; }\n";
+	// Catmull-Rom bicubic in 9 bilinear taps; Params = (source width, source height, sharpness, 0).
+	static const ANSICHAR* FS =
+		"#version 120\n"
+		"uniform sampler2D Tex;\n"
+		"uniform vec4 Params;\n"
+		"void main(){\n"
+		"  vec2 size = Params.xy; vec2 inv = 1.0 / size;\n"
+		"  vec2 uv = gl_TexCoord[0].xy;\n"
+		"  vec2 pos = uv * size;\n"
+		"  vec2 c = floor(pos - 0.5) + 0.5;\n"
+		"  vec2 f = pos - c;\n"
+		"  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));\n"
+		"  vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);\n"
+		"  vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));\n"
+		"  vec2 w3 = f * f * (-0.5 + 0.5 * f);\n"
+		"  vec2 w12 = w1 + w2;\n"
+		"  vec2 t0 = (c - 1.0) * inv;\n"
+		"  vec2 t12 = (c + w2 / w12) * inv;\n"
+		"  vec2 t3 = (c + 2.0) * inv;\n"
+		"  vec3 col =\n"
+		"    texture2D(Tex, vec2(t0.x, t0.y)).rgb * (w0.x * w0.y) +\n"
+		"    texture2D(Tex, vec2(t12.x, t0.y)).rgb * (w12.x * w0.y) +\n"
+		"    texture2D(Tex, vec2(t3.x, t0.y)).rgb * (w3.x * w0.y) +\n"
+		"    texture2D(Tex, vec2(t0.x, t12.y)).rgb * (w0.x * w12.y) +\n"
+		"    texture2D(Tex, vec2(t12.x, t12.y)).rgb * (w12.x * w12.y) +\n"
+		"    texture2D(Tex, vec2(t3.x, t12.y)).rgb * (w3.x * w12.y) +\n"
+		"    texture2D(Tex, vec2(t0.x, t3.y)).rgb * (w0.x * w3.y) +\n"
+		"    texture2D(Tex, vec2(t12.x, t3.y)).rgb * (w12.x * w3.y) +\n"
+		"    texture2D(Tex, vec2(t3.x, t3.y)).rgb * (w3.x * w3.y);\n"
+		"  if( Params.z > 0.0 ){\n"
+		"    vec3 n = texture2D(Tex, uv + vec2(inv.x, 0.0)).rgb + texture2D(Tex, uv - vec2(inv.x, 0.0)).rgb\n"
+		"           + texture2D(Tex, uv + vec2(0.0, inv.y)).rgb + texture2D(Tex, uv - vec2(0.0, inv.y)).rgb;\n"
+		"    col += (col - n * 0.25) * Params.z;\n"
+		"  }\n"
+		"  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);\n"
+		"}\n";
+	GLuint V = R->glCreateShader( GL_VERTEX_SHADER ), F = R->glCreateShader( GL_FRAGMENT_SHADER );
+	R->glShaderSource( V, 1, &VS, NULL );
+	R->glCompileShader( V );
+	R->glShaderSource( F, 1, &FS, NULL );
+	R->glCompileShader( F );
+	GLint Ok = 0;
+	ANSICHAR Log[1024] = "";
+	R->glGetShaderiv( V, GL_COMPILE_STATUS, &Ok );
+	if( !Ok ) { R->glGetShaderInfoLog( V, sizeof(Log), NULL, Log ); debugf( NAME_Warning, TEXT("Upscale vertex shader: %s"), appFromAnsi(Log) ); return 0; }
+	R->glGetShaderiv( F, GL_COMPILE_STATUS, &Ok );
+	if( !Ok ) { R->glGetShaderInfoLog( F, sizeof(Log), NULL, Log ); debugf( NAME_Warning, TEXT("Upscale fragment shader: %s"), appFromAnsi(Log) ); return 0; }
+	GLuint P = R->glCreateProgram();
+	R->glAttachShader( P, V );
+	R->glAttachShader( P, F );
+	R->glLinkProgram( P );
+	R->glDeleteShader( V );
+	R->glDeleteShader( F );
+	R->glGetProgramiv( P, GL_LINK_STATUS, &Ok );
+	if( !Ok ) { R->glGetProgramInfoLog( P, sizeof(Log), NULL, Log ); debugf( NAME_Warning, TEXT("Upscale program: %s"), appFromAnsi(Log) ); return 0; }
+	return P;
+}
+
+UBOOL UGL4ESRenderDevice::UpscaleEnsure( INT W, INT H )
+{
+	if( UpFbo && UpW == W && UpH == H && UpProgram )
+		return 1;
+	if( UpTex )   glDeleteTextures( 1, &UpTex );
+	if( UpDepth ) glDeleteRenderbuffersEXT( 1, &UpDepth );
+	if( UpFbo )   glDeleteFramebuffersEXT( 1, &UpFbo );
+	UpTex = UpDepth = UpFbo = 0;
+	glGenTextures( 1, &UpTex );
+	glBindTexture( GL_TEXTURE_2D, UpTex );
+	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
+	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
+	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
+	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
+	glTexImage2D( GL_TEXTURE_2D, 0, GL_RGBA, W, H, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL );
+	glGenFramebuffersEXT( 1, &UpFbo );
+	glGenRenderbuffersEXT( 1, &UpDepth );
+	glBindFramebufferEXT( GL_FRAMEBUFFER_EXT, UpFbo );
+	glFramebufferTexture2DEXT( GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, UpTex, 0 );
+	glBindRenderbufferEXT( GL_RENDERBUFFER_EXT, UpDepth );
+	glRenderbufferStorageEXT( GL_RENDERBUFFER_EXT, GL_DEPTH_COMPONENT24, W, H );
+	glFramebufferRenderbufferEXT( GL_FRAMEBUFFER_EXT, GL_DEPTH_ATTACHMENT_EXT, GL_RENDERBUFFER_EXT, UpDepth );
+	GLenum Status = glCheckFramebufferStatusEXT( GL_FRAMEBUFFER_EXT );
+	if( !UpProgram )
+	{
+		UpProgram = UpscaleBuildProgram( this );
+		if( UpProgram )
+		{
+			UpLocTex = glGetUniformLocation( UpProgram, "Tex" );
+			UpLocParams = glGetUniformLocation( UpProgram, "Params" );
+		}
+	}
+	if( Status != GL_FRAMEBUFFER_COMPLETE_EXT || !UpProgram )
+	{
+		debugf( NAME_Warning, TEXT("Upscale: target %ix%i not usable (status %x, program %i): upscaling off"), W, H, (INT)Status, (INT)UpProgram );
+		glBindFramebufferEXT( GL_FRAMEBUFFER_EXT, 0 );
+		glDeleteTextures( 1, &UpTex );
+		glDeleteRenderbuffersEXT( 1, &UpDepth );
+		glDeleteFramebuffersEXT( 1, &UpFbo );
+		UpTex = UpDepth = UpFbo = 0;
+		UpscaleMode = 0;
+		return 0;
+	}
+	UpW = W;
+	UpH = H;
+	debugf( TEXT("Upscale: drawing %ix%i, scaled up (mode %i)"), W, H, UpscaleMode );
+	return 1;
+}
+
+void UGL4ESRenderDevice::UpscaleDraw( UViewport* Viewport )
+{
+	int DW = 0, DH = 0;
+	SDL_GL_GetDrawableSize( (SDL_Window*)Viewport->GetWindow(), &DW, &DH );
+	if( DW <= 0 || DH <= 0 )
+		return;
+	glBindFramebufferEXT( GL_FRAMEBUFFER_EXT, 0 );
+	glViewport( 0, 0, DW, DH );
+	glDisable( GL_SCISSOR_TEST );
+	glDisable( GL_DEPTH_TEST );
+	glDisable( GL_BLEND );
+	glDisable( GL_CULL_FACE );
+	glDisable( GL_ALPHA_TEST );
+	glDisable( GL_FOG );
+	glDisable( GL_LIGHTING );
+	glDepthMask( GL_FALSE );
+	glColorMask( GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE );
+	glActiveTextureARB( GL_TEXTURE0_ARB );
+	glBindTexture( GL_TEXTURE_2D, UpTex );
+	glUseProgram( UpProgram );
+	glUniform1i( UpLocTex, 0 );
+	glUniform4f( UpLocParams, (FLOAT)UpW, (FLOAT)UpH, UpscaleMode >= 2 ? 0.35f : 0.f, 0.f );
+	glBegin( GL_TRIANGLES );
+	glTexCoord2f( 0.f, 0.f ); glVertex2f( -1.f, -1.f );
+	glTexCoord2f( 2.f, 0.f ); glVertex2f(  3.f, -1.f );
+	glTexCoord2f( 0.f, 2.f ); glVertex2f( -1.f,  3.f );
+	glEnd();
+	glUseProgram( 0 );
+	glDepthMask( GL_TRUE );
+	glEnable( GL_DEPTH_TEST );
+	glEnable( GL_SCISSOR_TEST );
+	glBindTexture( GL_TEXTURE_2D, 0 );
+}
+
+//
 // UGL4ESRenderDevice::Lock
 //
 FRenderInterface* UGL4ESRenderDevice::Lock(UViewport* Viewport,BYTE* InHitData,INT* InHitSize)
@@ -1423,6 +1589,9 @@ FRenderInterface* UGL4ESRenderDevice::Lock(UViewport* Viewport,BYTE* InHitData,I
 
 	check( Viewport );
 	LockedViewport = Viewport;
+
+	if( UpscaleActive() && UpscaleEnsure( Viewport->SizeX, Viewport->SizeY ) )
+		glBindFramebufferEXT( GL_FRAMEBUFFER_EXT, UpFbo );
 
 	glViewport( 0, 0, Viewport->SizeX, Viewport->SizeY );
 	glScissor( 0, 0, Viewport->SizeX, Viewport->SizeY );
@@ -1460,6 +1629,8 @@ void UGL4ESRenderDevice::Present(UViewport* Viewport)
 	guard(UGL4ESRenderDevice::Present);
 
 	// Present.
+	if( UpscaleActive() && UpFbo )
+		UpscaleDraw( Viewport );
 #if defined(__EMSCRIPTEN__) && defined(__EMSCRIPTEN_PTHREADS__)
 	// The context was created with explicitSwapControl, so this is the present (SDL_GL_SwapWindow
 	// would go through the EGL emulation, which cannot see the worker's context).

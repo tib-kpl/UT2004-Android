@@ -1895,6 +1895,8 @@ void FGL4ESRenderInterface::Locked( UViewport* InViewport, BYTE* InHitData,INT* 
 	CurrentState->ViewportY				= 0;
 	CurrentState->ViewportWidth			= Viewport->SizeX;
 	CurrentState->ViewportHeight		= Viewport->SizeY;
+	// With upscaling the "screen" is the offscreen target: restoring the base state must bind it, not the default framebuffer.
+	CurrentState->RenderTargetSurface	= ( RenDev->UpscaleActive() && RenDev->UpFbo ) ? RenDev->UpFbo : 0;
 
 	unguard;
 }

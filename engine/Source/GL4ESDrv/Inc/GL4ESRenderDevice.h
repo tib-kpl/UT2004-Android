@@ -56,6 +56,16 @@ public:
 	FFFProgramOptions				LightmapProgramOptions;
 	UBOOL							BicubicLightmapsSupported;
 
+	// Upscaling (UpscaleMode 0: off, the surface is stretched by the system; 1: bicubic; 2: bicubic + sharpening).
+	// The viewport is UpscalePercent of the drawable: the frame is drawn into UpFbo, then scaled up to the drawable in Present.
+	INT								UpscaleMode, UpscalePercent;
+	GLuint							UpFbo, UpTex, UpDepth, UpProgram;
+	GLint							UpLocTex, UpLocParams;
+	INT								UpW, UpH;
+	UBOOL							UpscaleActive();
+	UBOOL							UpscaleEnsure( INT W, INT H );
+	void							UpscaleDraw( UViewport* Viewport );
+
 	// Configuration.
 	FLOAT                           DetailTexMipBias,
 									LevelOfAnisotropy;

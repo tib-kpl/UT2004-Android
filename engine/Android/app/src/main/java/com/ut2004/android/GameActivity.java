@@ -159,6 +159,7 @@ public class GameActivity extends SDLActivity {
         @Override public void run() { if (chord != null) chord.flush(); }
     };
 
+    static final String PREF_UPSCALE = "upscaleMode";        // 0 system stretch, 1 bicubic, 2 bicubic + sharpening
     static final String PREF_RENDER_SCALE = "renderScale";   // percent of the screen's size the game draws at (100: native)
 
     /** The game draws fewer pixels than the screen has (Android stretches them): faster on a weak GPU. Taken at each start. */
@@ -166,6 +167,7 @@ public class GameActivity extends SDLActivity {
         try {
             int percent = launcherPrefs().getInt(PREF_RENDER_SCALE, 100);
             if (percent >= 100 || percent < 30 || mSurface == null) return;
+            if (launcherPrefs().getInt(PREF_UPSCALE, 0) > 0) return;   // the render device does the scaling
             android.util.DisplayMetrics m = new android.util.DisplayMetrics();
             getWindowManager().getDefaultDisplay().getRealMetrics(m);
             int w = Math.max(320, m.widthPixels * percent / 100), h = Math.max(180, m.heightPixels * percent / 100);
@@ -1057,6 +1059,14 @@ public class GameActivity extends SDLActivity {
         String playerName = GameSettings.playerNameArgument(launcher);
         if (playerName != null) kept.add(playerName);
         kept.addAll(GameSettings.statsArguments(launcher));
+        // Upscaling: the render device draws at the chosen percent and scales up (the surface stays native).
+        int upscale = launcher.getInt(PREF_UPSCALE, 0), scale = launcher.getInt(PREF_RENDER_SCALE, 100);
+        if (upscale > 0 && scale < 100) {
+            kept.add("-ini:System:[GL4ESDrv.GL4ESRenderDevice]:UpscaleMode=" + upscale);
+            kept.add("-ini:System:[GL4ESDrv.GL4ESRenderDevice]:UpscalePercent=" + scale);
+        } else {
+            kept.add("-ini:System:[GL4ESDrv.GL4ESRenderDevice]:UpscaleMode=0");
+        }
         // The game opens on the Nvidia logo and its intro film; its NoIntro map goes straight to the menu.
         if (launcher.getBoolean(PREF_SKIP_INTRO, true) && new File(dataRootDir, "Maps/NoIntro.ut2").isFile())
             kept.add("-ini:System:[URL]:LocalMap=NoIntro.ut2");

@@ -22,4 +22,4 @@ Goal: render the 3D game at a reduced size and upscale it with FSR 1 (EASU + RCA
 - Touch/mouse mapping when the window is native but SizeX is internal (the GUI cursor).
 - The HUD is drawn in the same pass, so it is upscaled too (FSR's sharpening keeps it readable).
 
-Status: design only, no code yet.
+Status: first implementation works on Odin 2 Portal and AYN Thor (bicubic + sharpening modes). It is bicubic Catmull-Rom + unsharp, not AMD FSR itself. Untested: official-menu cursor mapping and screenshots with the upscaler on.
