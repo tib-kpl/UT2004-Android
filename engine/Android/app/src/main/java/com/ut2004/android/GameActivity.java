@@ -349,6 +349,17 @@ public class GameActivity extends SDLActivity {
             }
             loaderDetail.setText((loadingServer != null ? loadingServer + "\n" : "") + progress + slow);
         }
+        if (loadingServer != null && connectSince != 0 && !inMatch) {
+            // The server's refusal is known the moment the engine logs it: no need to wait for its menu to come and go.
+            String code = "";
+            try { code = nativeFailCode(false); } catch (Throwable t) { /* ignore */ }
+            if (code != null && !code.trim().isEmpty() && SystemClock.uptimeMillis() - connectSince > 600L) {
+                String address = loadingServer;
+                hideLoader();
+                explainFailure(address, lastProgress);
+                return;
+            }
+        }
         if (!loadingMap) {
             if (gui) hideLoader();                       // the first menu
         } else {
@@ -356,6 +367,8 @@ public class GameActivity extends SDLActivity {
             if (inMatch && waited > 800) {                                                    // in the match
                 statsAnswered = false;
                 hideLoader();
+                // The console menu may have come back meanwhile (the game's own page was open): the match is running, it goes.
+                if (loadingServer != null && consoleMenu != null && consoleMenu.isShowing()) { consoleMenu.dismiss(); consoleSuppressed = true; }
                 // A join leaves the game's own menu open on top of the match: close it, the player wants to play.
                 if (gui && loadingServer != null) {
                     consoleSuppressed = true;
@@ -585,6 +598,7 @@ public class GameActivity extends SDLActivity {
     void joinServer(final String address, final String password, final int knownPlayers, final int knownMax) {
         final boolean fr = "fr".equalsIgnoreCase(Locale.getDefault().getLanguage());
         consoleSuppressed = true;
+        if (consoleMenu != null && consoleMenu.isShowing()) consoleMenu.dismiss();
         showLoader(true, address);
         loaderDetail.setText(address + "\n" + (fr ? "Recherche du serveur…" : "Looking for the server…"));
         final int token = ++joinToken;
