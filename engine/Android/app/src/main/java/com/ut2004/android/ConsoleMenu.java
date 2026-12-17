@@ -754,7 +754,7 @@ final class ConsoleMenu extends Dialog {
                     nextRow = rows.size() - 1;
                 } else {
                     nextRow = -1;
-                    infoRow(text("Prochain match", "Next match"), text("aucun : les autres échelles sont verrouillées", "none: the other ladders are locked"),
+                    infoRow(text("Prochain match", "Next match"), text("aucun (reste verrouillé)", "none (rest is locked)"),
                             0xFFE08A7A, null);
                 }
                 for (final Campaign.Ladder l : s.ladders) {
