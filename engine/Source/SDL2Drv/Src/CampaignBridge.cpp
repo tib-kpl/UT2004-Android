@@ -257,6 +257,38 @@ std::string Status( FContext& C )
 			else Digits += Ch;
 		}
 	}
+	// A won match can open a ladder ("OPEN DOM;..." in its special event): the official menu applies that right after the
+	// match, which this menu does not go through. So the ladders that the matches already won open are opened here.
+	{
+		static const char* const Names[] = { "DM", "TDM", "CTF", "BR", "DOM", "AS" };
+		bool Opened = false;
+		for( int Id = 0; Id < 6 && Id < (int)P.size(); Id++ )
+		{
+			int Won = atoi( P[Id].c_str() );
+			for( int R = 0; R < Won; R++ )
+			{
+				Call( C, GP, TEXT("GetMatchInfo"), std::to_string( Id ), std::to_string( R ) );
+				UObject* M = GLastObject;
+				if( !M ) continue;
+				std::string Event = GetProp( M, TEXT("SpecialEvent") );
+				for( int T = 1; T < 6; T++ )
+				{
+					if( T >= (int)P.size() || atoi( P[T].c_str() ) >= 0 ) continue;
+					if( Event.find( std::string( "OPEN " ) + Names[T] ) == std::string::npos ) continue;
+					Call( C, GP, TEXT("enableLadder"), std::to_string( T ) );
+					P[T] = "0";
+					Opened = true;
+				}
+			}
+		}
+		if( P.size() > 6 && atoi( P[6].c_str() ) < 0 && Call( C, GP, TEXT("openChampionshipLadder") ) == "True" )
+		{
+			Call( C, GP, TEXT("enableLadder"), "6" );
+			P[6] = "0";
+			Opened = true;
+		}
+		if( Opened ) Call( C, C.Game, TEXT("SavePackage"), GetProp( GP, TEXT("PackageName") ) );
+	}
 	for( int Id = 0; Id < 7 && Id < (int)P.size(); Id++ )
 	{
 		int Rung = atoi( P[Id].c_str() );
