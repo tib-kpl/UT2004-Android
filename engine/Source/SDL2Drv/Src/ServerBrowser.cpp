@@ -398,7 +398,26 @@ void* BrowseThread( void* Arg )
 			for( struct ifaddrs* I = Ifs; I; I = I->ifa_next )
 			{
 				if( !I->ifa_addr || I->ifa_addr->sa_family != AF_INET || !( I->ifa_flags & IFF_BROADCAST ) || !( I->ifa_flags & IFF_UP ) || !I->ifa_broadaddr ) continue;
-				for( int Port = 7778; Port <= 7787; Port++ )
+				// Wi-Fi networks often do not carry broadcasts to phones: every address of the subnet is asked as well (default query port).
+				if( I->ifa_netmask )
+				{
+					unsigned int Mask = ntohl( ( (sockaddr_in*)I->ifa_netmask )->sin_addr.s_addr );
+					unsigned int Me = ntohl( ( (sockaddr_in*)I->ifa_addr )->sin_addr.s_addr );
+					unsigned int Hosts = ~Mask;
+					if( Mask != 0 && Hosts > 1 && Hosts <= 4095 )
+						for( unsigned int H = 1; H < Hosts; H++ )
+						{
+							unsigned int Ip = ( Me & Mask ) | H;
+							if( Ip == Me ) continue;
+							sockaddr_in A = {};
+							A.sin_family = AF_INET;
+							A.sin_addr.s_addr = htonl( Ip );
+							A.sin_port = htons( 7778 );
+							Targets.push_back( A );
+						}
+				}
+				// 10777 is the engine's LAN broadcast port (LANServerPort); 7778-7787 are the games' own query ports.
+				for( int Port = 7778; Port <= 10777; Port += ( Port == 7787 ? 10777 - 7787 : 1 ) )
 				{
 					sockaddr_in A = *(sockaddr_in*)I->ifa_broadaddr;
 					A.sin_port = htons( Port );
@@ -410,10 +429,13 @@ void* BrowseThread( void* Arg )
 		sockaddr_in All = {};
 		All.sin_family = AF_INET;
 		All.sin_addr.s_addr = htonl( INADDR_BROADCAST );
-		for( int Port = 7778; Port <= 7787; Port++ ) { All.sin_port = htons( Port ); Targets.push_back( All ); }
+		for( int Port = 7778; Port <= 10777; Port += ( Port == 7787 ? 10777 - 7787 : 1 ) ) { All.sin_port = htons( Port ); Targets.push_back( All ); }
 	}
 
-	PingAll( Gen, Targets, Known, Internet ? 4.0 : 2.5, Internet );
+	PingAll( Gen, Targets, Known, Internet ? 4.0 : 3.0, Internet );
+	// On a weak Wi-Fi the first packet to an address only makes the network look for it: a second pass gets the answers.
+	if( !Internet && Current( Gen ) )
+		PingAll( Gen, Targets, Known, 3.0, false );
 	if( !Current( Gen ) ) return NULL;
 	size_t Found;
 	{
