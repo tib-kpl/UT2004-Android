@@ -2167,6 +2167,13 @@ void USDL2Viewport::UpdateInput( UBOOL Reset, FLOAT DeltaSeconds )
     GAndroidGuiActive = Menu ? true : false;
     GAndroidInMatch = ( Actor && Actor->XLevel && Actor->XLevel->GetOuter()
                         && appStricmp( Actor->XLevel->GetOuter()->GetName(), TEXT("Entry") ) != 0 ) ? true : false;
+    // Connecting to a server (or loading its level) is not being in a match yet: the loading screen stays up, with its Cancel.
+    if( GAndroidInMatch && Client && Client->Engine )
+    {
+        UGameEngine* GameEngine = Cast<UGameEngine>( Client->Engine );
+        if( GameEngine && GameEngine->GPendingLevel )
+            GAndroidInMatch = false;
+    }
 
     {
         std::string Progress;

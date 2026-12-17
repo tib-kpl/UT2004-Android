@@ -1267,6 +1267,8 @@ final class ConsoleMenu extends Dialog {
         final View v = rows.get(selected).view;
         scroll.post(new Runnable() {
             @Override public void run() {
+                // The rows may have been rebuilt since (the server list refills while it is shown): then this one is gone.
+                if (v.getParent() != list) return;
                 Rect r = new Rect();
                 v.getDrawingRect(r);
                 list.offsetDescendantRectToMyCoords(v, r);

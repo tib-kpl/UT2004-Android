@@ -203,6 +203,8 @@ final class GameSettings {
         String user = prefs.getString(PREF_STATS_USER, null), pass = prefs.getString(PREF_STATS_PASS, null);
         if (user != null) out.add("-ini:User:[Engine.PlayerController]:StatsUsername=" + user);
         if (pass != null) out.add("-ini:User:[Engine.PlayerController]:StatsPassword=" + pass);
+        // The engine only sends the account to a server when stats tracking is on.
+        if (user != null && pass != null && statsValid(user, pass)) out.add("-ini:User:[Engine.PlayerController]:bEnableStatsTracking=True");
         return out;
     }
 
@@ -211,6 +213,7 @@ final class GameSettings {
         List<String> out = new ArrayList<String>();
         out.add("set Engine.PlayerController StatsUsername " + user);
         out.add("set Engine.PlayerController StatsPassword " + pass);
+        out.add("set Engine.PlayerController bEnableStatsTracking True");
         return out;
     }
 

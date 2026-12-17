@@ -234,6 +234,7 @@ public class GameActivity extends SDLActivity {
     private boolean loading, loadingMap, loadingSawMenuClose;
     private long loadingSince;
     private String loadingServer, lastProgress = "";
+    private boolean statsAnswered;          // the stats form was filled in for the join now under way
 
     /** The game takes a few seconds to start and to load a map: this tells the player to wait. */
     private void showLoader(boolean map) { showLoader(map, null); }
@@ -257,12 +258,10 @@ public class GameActivity extends SDLActivity {
             logo.setImageResource(R.drawable.menu_logo_ut2004);
             logo.setAdjustViewBounds(true);
             float d = getResources().getDisplayMetrics().density;
-            box.addView(logo, new android.widget.LinearLayout.LayoutParams((int) (360 * d), android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
-            android.widget.ProgressBar bar = new android.widget.ProgressBar(this);
-            bar.setIndeterminate(true);
-            bar.getIndeterminateDrawable().setColorFilter(0xFFE8B84A, android.graphics.PorterDuff.Mode.SRC_IN);
-            android.widget.LinearLayout.LayoutParams bp = new android.widget.LinearLayout.LayoutParams((int) (56 * d), (int) (56 * d));
-            bp.topMargin = (int) (36 * d);
+            box.addView(logo, new android.widget.LinearLayout.LayoutParams((int) (260 * d), android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+            View bar = new SpinnerView(this, 0xFFE8B84A);
+            android.widget.LinearLayout.LayoutParams bp = new android.widget.LinearLayout.LayoutParams((int) (48 * d), (int) (48 * d));
+            bp.topMargin = (int) (20 * d);
             box.addView(bar, bp);
             loaderText = new android.widget.TextView(this);
             loaderText.setTextColor(0xFFE8B84A);
@@ -295,7 +294,7 @@ public class GameActivity extends SDLActivity {
             });
             android.widget.LinearLayout.LayoutParams cp = new android.widget.LinearLayout.LayoutParams(
                     android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
-            cp.topMargin = (int) (28 * d);
+            cp.topMargin = (int) (18 * d);
             box.addView(loaderCancel, cp);
             loader.addView(box, new android.widget.FrameLayout.LayoutParams(
                     android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER));
@@ -335,28 +334,35 @@ public class GameActivity extends SDLActivity {
         try { progress = nativeProgress(); } catch (Throwable t) { /* bridge not loaded */ }
         if (progress != null && !progress.isEmpty()) {
             lastProgress = progress;
-            loaderDetail.setText((loadingServer != null ? loadingServer + "\n" : "") + progress);
+            String slow = "";
+            if (loadingServer != null && connectSince != 0 && SystemClock.uptimeMillis() - connectSince > 12000L) {
+                // Some servers take a minute to answer (they check the game key first), then ask for maps and mods to download.
+                boolean fr = "fr".equalsIgnoreCase(Locale.getDefault().getLanguage());
+                slow = "\n\n" + (fr ? "Ce serveur est lent à répondre : patientez ou appuyez sur B pour annuler."
+                                    : "This server is slow to answer: wait, or press B to cancel.");
+            }
+            loaderDetail.setText((loadingServer != null ? loadingServer + "\n" : "") + progress + slow);
         }
         if (!loadingMap) {
             if (gui) hideLoader();                       // the first menu
         } else {
             if (!gui) loadingSawMenuClose = true;
-            if (!gui && inMatch && waited > 800) hideLoader();                          // the match is running
+            if (!gui && inMatch && waited > 800) { statsAnswered = false; hideLoader(); }  // the match is running
             else if (gui && loadingSawMenuClose && waited > 1500) {                     // back to the menu: it did not work
                 hideLoader();
                 if (loadingServer != null) explainFailure(loadingServer, progress != null && !progress.isEmpty() ? progress : lastProgress);
-            } else if (loadingServer != null && connectSince != 0 && SystemClock.uptimeMillis() - connectSince > 30000L) {
-                // The engine keeps waiting for a minute or more: after 30 s there is nothing to wait for.
+            } else if (loadingServer != null && connectSince != 0 && SystemClock.uptimeMillis() - connectSince > 100000L) {
+                // Some servers need a minute to answer; after 100 s there is nothing more to wait for.
                 String address = loadingServer;
-                nativeExec("cancel");
+                abortConnection();
                 hideLoader();
                 consoleSuppressed = false;
                 boolean fr = "fr".equalsIgnoreCase(Locale.getDefault().getLanguage());
-                showJoinFailure(address, fr ? "La connexion n'a pas abouti en 30 secondes." : "The connection did not complete in 30 seconds.",
+                showJoinFailure(address, fr ? "Le serveur n'a pas répondu en 100 secondes." : "The server did not answer within 100 seconds.",
                         lastProgress, true);
             }
         }
-        if (waited > 120000L) hideLoader();
+        if (waited > 180000L) hideLoader();
     }
 
     /** The engine turned the player away: what it said, in plain words, and what to do about it. */
@@ -381,6 +387,15 @@ public class GameActivity extends SDLActivity {
             return;
         }
         if (code.equals("NEEDSTATS")) {
+            if (statsAnswered) {
+                // The account was given and the server still does not take it: say so instead of asking again in a loop.
+                statsAnswered = false;
+                showJoinFailure(address, fr ? "Le serveur n'a pas accepté votre compte de statistiques." : "The server did not accept your stats account.",
+                        fr ? "Vérifiez le nom d'utilisateur et le mot de passe (Paramètres > Joueur), ou créez le compte sur ut2004stats.epicgames.com. "
+                             + "Les comptes de statistiques d'origine ne fonctionnent plus sur certains serveurs : choisissez-en un qui n'en demande pas."
+                           : "Check the user name and password (Settings > Player), or pick a server that does not ask for a stats account.", false);
+                return;
+            }
             askStats(address);
             return;
         }
@@ -456,42 +471,52 @@ public class GameActivity extends SDLActivity {
                         prefs.edit().putString(GameSettings.PREF_STATS_USER, u).putString(GameSettings.PREF_STATS_PASS, p).apply();
                         for (String c : GameSettings.statsCommands(u, p)) nativeExec(c);
                         dialog.dismiss();
+                        statsAnswered = true;
                         joinServer(address, prefs.getString(ConsoleMenu.PREF_PASSWORD, ""), -1, -1);
                     }
                 });
             }
         });
-        try { dialog.show(); } catch (Throwable t) { Log.w(TAG, "stats dialog", t); }
+        consolePoll.postDelayed(new Runnable() {
+            @Override public void run() {
+                try { dialog.show(); } catch (Throwable t) { Log.w(TAG, "stats dialog", t); }
+            }
+        }, 350L);
     }
 
     /** NEEDPW / WRONGPW: asks for the password and tries again. */
-    private void askPassword(final String address, boolean wrong) {
+    private void askPassword(final String address, final boolean wrong) {
         final boolean fr = "fr".equalsIgnoreCase(Locale.getDefault().getLanguage());
         final android.widget.EditText edit = new android.widget.EditText(this);
         edit.setSingleLine(true);
         edit.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
         edit.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
-        try {
-            new android.app.AlertDialog.Builder(this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-                    .setTitle(wrong ? (fr ? "Mot de passe incorrect" : "Wrong password") : (fr ? "Serveur protégé" : "Password required"))
-                    .setMessage((fr ? "Mot de passe pour " : "Password for ") + address)
-                    .setView(edit)
-                    .setPositiveButton(fr ? "Rejoindre" : "Join", new android.content.DialogInterface.OnClickListener() {
-                        @Override public void onClick(android.content.DialogInterface d, int w) {
-                            String pw = edit.getText().toString().trim();
-                            launcherPrefs().edit().putString(ConsoleMenu.PREF_PASSWORD, pw).apply();
-                            joinServer(address, pw, -1, -1);
-                        }
-                    })
-                    .setNegativeButton(fr ? "Annuler" : "Cancel", null)
-                    .show();
-        } catch (Throwable t) {
-            Log.w(TAG, "password dialog", t);
-        }
+        consolePoll.postDelayed(new Runnable() {
+            @Override public void run() {
+            try {
+                new android.app.AlertDialog.Builder(GameActivity.this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+                        .setTitle(wrong ? (fr ? "Mot de passe incorrect" : "Wrong password") : (fr ? "Serveur protégé" : "Password required"))
+                        .setMessage((fr ? "Mot de passe pour " : "Password for ") + address)
+                        .setView(edit)
+                        .setPositiveButton(fr ? "Rejoindre" : "Join", new android.content.DialogInterface.OnClickListener() {
+                            @Override public void onClick(android.content.DialogInterface d, int w) {
+                                String pw = edit.getText().toString().trim();
+                                launcherPrefs().edit().putString(ConsoleMenu.PREF_PASSWORD, pw).apply();
+                                joinServer(address, pw, -1, -1);
+                            }
+                        })
+                        .setNegativeButton(fr ? "Annuler" : "Cancel", null)
+                        .show();
+            } catch (Throwable t) {
+                Log.w(TAG, "password dialog", t);
+            }
+            }
+        }, 350L);
     }
 
     /** Why a join did not work: a headline, what the engine said, and (when it is only a guess) the usual causes. */
     private void showJoinFailure(String server, String headline, String detail, boolean usualCauses) {
+        statsAnswered = false;
         boolean french = "fr".equalsIgnoreCase(Locale.getDefault().getLanguage());
         StringBuilder msg = new StringBuilder();
         msg.append(french ? "Impossible de rejoindre " : "Could not join ").append(server).append("\n\n").append(headline).append("\n\n");
@@ -501,22 +526,38 @@ public class GameActivity extends SDLActivity {
                   + "version du jeu différente (il faut la 3369), carte ou mod à télécharger, ou connexion bloquée par le réseau."
                 : "Usual causes: server full or down, missing or wrong password (set it under Password), "
                   + "a different game version (3369 is needed), a map or mod to download, or a blocked network.");
-        try {
-            new android.app.AlertDialog.Builder(this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-                    .setTitle(french ? "Connexion impossible" : "Connection failed")
-                    .setMessage(msg.toString())
-                    .setPositiveButton("OK", null)
-                    .show();
-        } catch (Throwable t) {
-            Log.w(TAG, "join failure dialog", t);
-        }
+        final String text = msg.toString();
+        final String title = french ? "Connexion impossible" : "Connection failed";
+        // A moment later: the A button that started the join may still be down, and its release would press OK at once.
+        consolePoll.postDelayed(new Runnable() {
+            @Override public void run() {
+                try {
+                    new android.app.AlertDialog.Builder(GameActivity.this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+                            .setTitle(title)
+                            .setMessage(text)
+                            .setPositiveButton("OK", null)
+                            .show();
+                } catch (Throwable t) {
+                    Log.w(TAG, "join failure dialog", t);
+                }
+            }
+        }, 350L);
+    }
+
+    /** Stops the connection under way. The second "cancel" clears the engine's "Connecting" text, which the first leaves on the screen. */
+    private void abortConnection() {
+        nativeExec("cancel");
+        consolePoll.postDelayed(new Runnable() {
+            @Override public void run() { nativeExec("cancel"); }
+        }, 400L);
     }
 
     /** The B button, or the Cancel button, while a connection is being made. */
     private void cancelJoin() {
         if (!loading || loadingServer == null) return;
         joinToken++;
-        nativeExec("cancel");
+        statsAnswered = false;
+        abortConnection();
         hideLoader();
         consoleSuppressed = false;
     }
