@@ -449,6 +449,7 @@ void* BrowseThread( void* Arg )
 
 // The engine logs why a server turned the player away ("FailCode NEEDPW"...); FOutputDeviceFile keeps the last one.
 extern "C" char GAndroidFailCode[128];
+extern "C" char GAndroidDisconnect[192];
 
 extern "C"
 {
@@ -465,6 +466,20 @@ Java_com_ut2004_android_GameActivity_nativeFailCode( JNIEnv* Env, jclass, jboole
 	return Env->NewStringUTF( Copy );
 }
 
+
+// The engine's words when a match over the network ended on its own ("Connexion perdue"...), Latin-1 turned to UTF-8; "" when none. Clears them.
+JNIEXPORT jstring JNICALL
+Java_com_ut2004_android_GameActivity_nativeDisconnect( JNIEnv* Env, jclass )
+{
+	std::string Out;
+	for( const unsigned char* C = (const unsigned char*)GAndroidDisconnect; *C; C++ )
+	{
+		if( *C < 0x80 ) Out += (char)*C;
+		else { Out += (char)( 0xC0 | ( *C >> 6 ) ); Out += (char)( 0x80 | ( *C & 0x3F ) ); }
+	}
+	GAndroidDisconnect[0] = 0;
+	return Env->NewStringUTF( Out.c_str() );
+}
 
 JNIEXPORT void JNICALL
 Java_com_ut2004_android_GameActivity_nativeBrowseStart( JNIEnv*, jclass, jint Mode )

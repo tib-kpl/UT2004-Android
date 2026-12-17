@@ -125,6 +125,7 @@ public class GameActivity extends SDLActivity {
     static native String nativeCampaign(String request);
     /** The engine's last "FailCode" (why a server refused the player), or an empty string; reset clears it. */
     static native String nativeFailCode(boolean reset);
+    static native String nativeDisconnect();
     /** Asks the server at host:port for its name, map and players (about 2 s at most): "none", "dns" or "ok" then tab-separated fields. */
     static native String nativeProbe(String host, int port);
     /** The server list for the console menu (ServerBrowser.cpp): 0 = LAN, 1 = Internet. */
@@ -237,6 +238,7 @@ public class GameActivity extends SDLActivity {
     private boolean loading, loadingMap, loadingSawMenuClose;
     private long loadingSince;
     private String loadingServer, lastProgress = "";
+    private String joinedServer, netNote = "";   // the server of the match now played over the network, and the engine's last words
     private boolean statsAnswered;          // the stats form was filled in for the join now under way
 
     /** The game takes a few seconds to start and to load a map: this tells the player to wait. */
@@ -366,6 +368,11 @@ public class GameActivity extends SDLActivity {
             if (!gui) loadingSawMenuClose = true;
             if (inMatch && waited > 800) {                                                    // in the match
                 statsAnswered = false;
+                if (loadingServer != null) {
+                    joinedServer = loadingServer;
+                    netNote = "";
+                    try { nativeDisconnect(); } catch (Throwable t) { /* ignore */ }
+                }
                 hideLoader();
                 // The console menu may have come back meanwhile (the game's own page was open): the match is running, it goes.
                 if (loadingServer != null && consoleMenu != null && consoleMenu.isShowing()) { consoleMenu.dismiss(); consoleSuppressed = true; }
@@ -576,6 +583,20 @@ public class GameActivity extends SDLActivity {
         }, 350L);
     }
 
+    /** A plain message over the menu, shown a moment later (the button that caused it may still be down). */
+    private void showNotice(final String title, final String text) {
+        consolePoll.postDelayed(new Runnable() {
+            @Override public void run() {
+                try {
+                    new android.app.AlertDialog.Builder(GameActivity.this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+                            .setTitle(title).setMessage(text).setPositiveButton("OK", null).show();
+                } catch (Throwable t) {
+                    Log.w(TAG, "notice dialog", t);
+                }
+            }
+        }, 350L);
+    }
+
     /** Stops the connection under way. The second "cancel" clears the engine's "Connecting" text, which the first leaves on the screen. */
     private void abortConnection() {
         nativeExec("cancel");
@@ -693,7 +714,27 @@ public class GameActivity extends SDLActivity {
         try { matchNow = nativeInMatch(); } catch (Throwable t) { matchNow = false; }
         updateLoader(gui, matchNow);
         // A match just ended (left, or lost): the game opens its menu on the entry level, and it is the console menu's turn again.
-        if (wasInMatch && !matchNow) consoleSuppressed = false;
+        if (joinedServer != null && matchNow) {
+            // What the engine says while the match runs: when the server goes away, its words are the reason.
+            String said = "";
+            try { said = nativeProgress(); } catch (Throwable t) { /* ignore */ }
+            if (said != null && !said.trim().isEmpty()) netNote = said.trim();
+        }
+        if (wasInMatch && !matchNow) {
+            consoleSuppressed = false;
+            if (joinedServer != null) {
+                // A match joined over the network is over: if the engine gave a reason (connection lost, kicked...), the player is told.
+                String said = "";
+                try { said = nativeDisconnect(); } catch (Throwable t) { /* ignore */ }
+                if (said == null || said.trim().isEmpty()) said = netNote;
+                final String address = joinedServer;
+                joinedServer = null;
+                if (said != null && !said.trim().isEmpty()) {
+                    boolean fr = "fr".equalsIgnoreCase(Locale.getDefault().getLanguage());
+                    showNotice(fr ? "Partie terminée" : "Match over", address + "\n\n" + said.trim());
+                }
+            }
+        }
         wasInMatch = matchNow;
         if (!gui) { consoleSuppressed = false; pageOpened = false; return; }
         if (pageOpened) {

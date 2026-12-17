@@ -3853,5 +3853,5 @@ CORE_API const void EdLoadErrorf( INT Type, const TCHAR* Fmt, ... )
 
 
 #if defined(__ANDROID__)
-extern "C" { char GAndroidFailCode[128] = ""; }
+extern "C" { char GAndroidFailCode[128] = ""; char GAndroidDisconnect[192] = ""; }
 #endif

@@ -16,6 +16,7 @@
 //
 #if defined(__ANDROID__)
 extern "C" char GAndroidFailCode[128];
+extern "C" char GAndroidDisconnect[192];
 #endif
 
 class FOutputDeviceFile : public FOutputDevice
@@ -283,6 +284,19 @@ private:
 			for( const TCHAR* C=Data+9; *C && n<ARRAY_COUNT(GAndroidFailCode)-1; C++ )
 				if( (BYTE)*C >= 0x20 ) GAndroidFailCode[n++] = EchoChar( *C );
 			GAndroidFailCode[n] = 0;
+		}
+		// "ProgressCommand Cmd 'menu:...DisconnectOptionPage'  Msg1 'Connexion perdue'": why the player was sent back to the menu.
+		if( Data && appStrstr( Data, TEXT("DisconnectOptionPage") ) )
+		{
+			const TCHAR* M = appStrstr( Data, TEXT("Msg1 '") );
+			if( M )
+			{
+				M += 6;
+				INT n = 0;
+				while( *M && *M != '\'' && n < ARRAY_COUNT(GAndroidDisconnect)-1 )
+					GAndroidDisconnect[n++] = (ANSICHAR)*M++;
+				GAndroidDisconnect[n] = 0;
+			}
 		}
 		ANSICHAR Entry[1024];
 		INT Len = 0;
