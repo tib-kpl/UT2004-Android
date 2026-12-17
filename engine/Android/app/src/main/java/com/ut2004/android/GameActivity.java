@@ -230,6 +230,8 @@ public class GameActivity extends SDLActivity {
     private android.widget.TextView loaderText;
     private android.widget.TextView loaderDetail, loaderCancel;
     private long connectSince;
+    private String progressSeen = "";       // what the engine last said while connecting or downloading, and when it changed
+    private long progressChangedAt;
     private int joinToken;
     private boolean loading, loadingMap, loadingSawMenuClose;
     private long loadingSince;
@@ -309,6 +311,8 @@ public class GameActivity extends SDLActivity {
         loaderCancel.setText(french ? "ANNULER   (B)" : "CANCEL   (B)");
         loaderCancel.setVisibility(server != null ? View.VISIBLE : View.GONE);
         connectSince = 0;
+        progressSeen = "";
+        progressChangedAt = 0;
         if (server != null) { try { nativeFailCode(true); } catch (Throwable t) { /* ignore */ } }
         loader.animate().cancel();
         loader.setAlpha(1f);
@@ -334,8 +338,9 @@ public class GameActivity extends SDLActivity {
         try { progress = nativeProgress(); } catch (Throwable t) { /* bridge not loaded */ }
         if (progress != null && !progress.isEmpty()) {
             lastProgress = progress;
+            if (!progress.equals(progressSeen)) { progressSeen = progress; progressChangedAt = SystemClock.uptimeMillis(); }
             String slow = "";
-            if (loadingServer != null && connectSince != 0 && SystemClock.uptimeMillis() - connectSince > 12000L) {
+            if (loadingServer != null && connectSince != 0 && SystemClock.uptimeMillis() - Math.max(connectSince, progressChangedAt) > 12000L) {
                 // Some servers take a minute to answer (they check the game key first), then ask for maps and mods to download.
                 boolean fr = "fr".equalsIgnoreCase(Locale.getDefault().getLanguage());
                 slow = "\n\n" + (fr ? "Ce serveur est lent à répondre : patientez ou appuyez sur B pour annuler."
@@ -347,11 +352,24 @@ public class GameActivity extends SDLActivity {
             if (gui) hideLoader();                       // the first menu
         } else {
             if (!gui) loadingSawMenuClose = true;
-            if (!gui && inMatch && waited > 800) { statsAnswered = false; hideLoader(); }  // the match is running
+            if (inMatch && waited > 800) {                                                    // in the match
+                statsAnswered = false;
+                hideLoader();
+                // A join leaves the game's own menu open on top of the match: close it, the player wants to play.
+                if (gui && loadingServer != null) {
+                    consoleSuppressed = true;
+                    consolePoll.postDelayed(new Runnable() {
+                        @Override public void run() {
+                            onNativeKeyDown(KeyEvent.KEYCODE_ESCAPE);
+                            onNativeKeyUp(KeyEvent.KEYCODE_ESCAPE);
+                        }
+                    }, 400L);
+                }
+            }
             else if (gui && loadingSawMenuClose && waited > 1500) {                     // back to the menu: it did not work
                 hideLoader();
                 if (loadingServer != null) explainFailure(loadingServer, progress != null && !progress.isEmpty() ? progress : lastProgress);
-            } else if (loadingServer != null && connectSince != 0 && SystemClock.uptimeMillis() - connectSince > 100000L) {
+            } else if (loadingServer != null && connectSince != 0 && SystemClock.uptimeMillis() - Math.max(connectSince, progressChangedAt) > 100000L) {
                 // Some servers need a minute to answer; after 100 s there is nothing more to wait for.
                 String address = loadingServer;
                 abortConnection();
@@ -362,7 +380,7 @@ public class GameActivity extends SDLActivity {
                         lastProgress, true);
             }
         }
-        if (waited > 180000L) hideLoader();
+        if (waited > 900000L) hideLoader();   // a long download
     }
 
     /** The engine turned the player away: what it said, in plain words, and what to do about it. */
