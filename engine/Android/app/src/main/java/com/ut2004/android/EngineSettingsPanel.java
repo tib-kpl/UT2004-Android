@@ -78,6 +78,21 @@ final class EngineSettingsPanel extends ContextWrapper {
                 "The game draws fewer pixels and Android stretches the picture to the screen: smoother on a weak console, a little less sharp. "
                         + "Takes effect the next time the game starts."));
         menu.section(text("Performances", "Performance"));
+        final int[] caps = {0, 30, 45, 60, 90};
+        int capNow = prefs.getInt(GameActivity.PREF_FPS_CAP, 0), capAt = 0;
+        for (int i = 0; i < caps.length; i++) if (caps[i] == capNow) capAt = i;
+        String[] capNames = {text("Sans limite", "Unlimited"), "30 FPS", "45 FPS", "60 FPS", "90 FPS"};
+        menu.choice(text("Limiter les images par seconde", "Frame rate limit"), capNames, capAt, 0,
+                index -> prefs.edit().putInt(GameActivity.PREF_FPS_CAP, caps[index]).apply());
+        menu.choice(text("Performances soutenues", "Sustained performance"), new String[]{text("Non", "No"), text("Oui", "Yes")},
+                prefs.getBoolean(GameActivity.PREF_SUSTAINED, false) ? 1 : 0, 0,
+                index -> prefs.edit().putBoolean(GameActivity.PREF_SUSTAINED, index == 1).apply());
+        menu.note(text("Limiter les FPS fait moins chauffer la console et ménage la batterie (30 ou 45 suffisent souvent). "
+                        + "« Performances soutenues » demande à Android une fréquence stable au lieu de pics suivis de ralentissements : "
+                        + "à essayer si le jeu saccade quand la console chauffe. Prend effet au prochain lancement.",
+                "Limiting the FPS keeps the console cooler and saves battery (30 or 45 are often enough). "
+                        + "Sustained performance asks Android for a steady clock instead of peaks followed by slowdowns: "
+                        + "try it if the game stutters when the console gets hot. Takes effect at the next start."));
         boolean on = prefs.getBoolean(FpsOverlay.PREF_ENABLED, false);
         menu.choice(text("Afficher les FPS", "Show FPS"), new String[]{text("Non", "No"), text("Oui", "Yes")},
                 on ? 1 : 0, 0, index -> prefs.edit().putBoolean(FpsOverlay.PREF_ENABLED, index == 1).apply());

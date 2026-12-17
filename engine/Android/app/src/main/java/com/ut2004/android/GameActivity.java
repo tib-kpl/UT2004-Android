@@ -159,6 +159,8 @@ public class GameActivity extends SDLActivity {
         @Override public void run() { if (chord != null) chord.flush(); }
     };
 
+    static final String PREF_FPS_CAP = "fpsCap";              // 0: none, else frames per second
+    static final String PREF_SUSTAINED = "sustainedPerformance";
     static final String PREF_RENDER_SCALE = "renderScale";   // percent of the screen's size the game draws at (100: native)
 
     /** The game draws fewer pixels than the screen has (Android stretches them): faster on a weak GPU. Taken at each start. */
@@ -194,6 +196,14 @@ public class GameActivity extends SDLActivity {
         }
         super.onCreate(savedInstanceState);
         applyRenderScale();
+        // A steady clock instead of speeding up then throttling when the console gets hot (where the device supports it).
+        try {
+            if (launcherPrefs().getBoolean(PREF_SUSTAINED, false)
+                    && android.os.Build.VERSION.SDK_INT >= 24 && getWindow() != null)
+                getWindow().setSustainedPerformanceMode(true);
+        } catch (Throwable t) {
+            Log.w(TAG, "sustained performance mode", t);
+        }
 
         // Keep the screen awake during play: a match can run for long stretches with no touch input
         // (spectating, watching bots). FLAG_KEEP_SCREEN_ON while this activity is foreground; cleared
@@ -1057,6 +1067,9 @@ public class GameActivity extends SDLActivity {
         String playerName = GameSettings.playerNameArgument(launcher);
         if (playerName != null) kept.add(playerName);
         kept.addAll(GameSettings.statsArguments(launcher));
+        int fpsCap = launcher.getInt(PREF_FPS_CAP, 0);
+        if (fpsCap > 0) kept.add("-ini:System:[Engine.Engine]:FrameRateCap=" + fpsCap);
+        else kept.add("-ini:System:[Engine.Engine]:FrameRateCap=0");
         // The game opens on the Nvidia logo and its intro film; its NoIntro map goes straight to the menu.
         if (launcher.getBoolean(PREF_SKIP_INTRO, true) && new File(dataRootDir, "Maps/NoIntro.ut2").isFile())
             kept.add("-ini:System:[URL]:LocalMap=NoIntro.ut2");
