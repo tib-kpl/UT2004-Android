@@ -752,7 +752,11 @@ final class ConsoleMenu extends Dialog {
                         @Override public void run() { playLadder(go); }
                     });
                     nextRow = rows.size() - 1;
-                } else nextRow = -1;
+                } else {
+                    nextRow = -1;
+                    infoRow(text("Prochain match", "Next match"), text("aucun : les autres échelles sont verrouillées", "none: the other ladders are locked"),
+                            0xFFE08A7A, null);
+                }
                 for (final Campaign.Ladder l : s.ladders) {
                     String name = l.id < names.length ? names[l.id] : "Ladder " + l.id;
                     if (l.rung < 0) {
