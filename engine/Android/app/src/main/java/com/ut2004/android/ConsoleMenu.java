@@ -68,7 +68,7 @@ final class ConsoleMenu extends Dialog {
     private static final String PREF_TYPE = "consoleType", PREF_MAP = "consoleMap", PREF_BOTS = "consoleBots",
             PREF_SKILL = "consoleSkill", PREF_MAXPLAYERS = "consoleMaxPlayers", PREF_SCORE = "consoleScore",
             PREF_TIME = "consoleTime", PREF_ADDRESS = "consoleAddress",
-            PREF_RECENT = "consoleRecent";
+            PREF_RECENT = "consoleRecent", PREF_FAVS = "consoleFavorites";
 
     /** Match type: label (fr, en), the engine's game class and the prefix of the maps it plays. */
     private static final String[][] TYPES = {
@@ -882,14 +882,25 @@ final class ConsoleMenu extends Dialog {
                     new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
         int restore = 0;
+        // The favorites first (the list keeps its order within each group: most players, then best ping).
+        final java.util.Set<String> favs = favorites();
+        List<String> ordered = new ArrayList<String>();
         for (int i = 1; i < lines.length; i++) {
-            final String[] f = lines[i].split("\t", -1);
+            String[] g = lines[i].split("\t", -1);
+            if (g.length >= 9 && favs.contains(g[6] + ":" + g[7])) ordered.add(lines[i]);
+        }
+        for (int i = 1; i < lines.length; i++) {
+            String[] g = lines[i].split("\t", -1);
+            if (!(g.length >= 9 && favs.contains(g[6] + ":" + g[7]))) ordered.add(lines[i]);
+        }
+        for (int i = 0; i < ordered.size(); i++) {
+            final String[] f = ordered.get(i).split("\t", -1);
             if (f.length < 9) continue;
             final String address = f[6] + ":" + f[7];
             Row r = row();
             r.key = address;
             LinearLayout v = (LinearLayout) r.view;
-            TextView name = label(f[0], INK, false);
+            TextView name = label((favs.contains(address) ? "\u2605 " : "") + f[0], favs.contains(address) ? GOLD : INK, false);
             name.setMaxLines(1);
             name.setEllipsize(android.text.TextUtils.TruncateAt.END);
             v.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -911,12 +922,33 @@ final class ConsoleMenu extends Dialog {
         select(Math.min(restore, rows.size() - 1));
     }
 
+    private java.util.Set<String> favorites() {
+        java.util.Set<String> out = new java.util.LinkedHashSet<String>();
+        for (String a : host.prefs().getString(PREF_FAVS, "").split("\n")) if (!a.trim().isEmpty()) out.add(a.trim());
+        return out;
+    }
+
+    /** X on a server of the list: adds it to the favorites, or takes it out. */
+    private void toggleFavorite() {
+        if (screen != Screen.BROWSE || selected < 0 || selected >= rows.size()) return;
+        String key = rows.get(selected).key;
+        if (key == null) return;
+        java.util.Set<String> favs = favorites();
+        if (!favs.remove(key)) favs.add(key);
+        StringBuilder sb = new StringBuilder();
+        for (String a : favs) sb.append(a).append('\n');
+        host.prefs().edit().putString(PREF_FAVS, sb.toString()).apply();
+        browseKey = key;
+        selected = 0;
+        fillBrowse(browseSeen);
+    }
+
     private static int parseInt(String s) {
         try { return Integer.parseInt(s.trim()); } catch (NumberFormatException e) { return -1; }
     }
 
     private String detailLine(String state, String detail) {
-        String keys = text("Haut / bas : choisir   A : rejoindre   B : retour", "Up / down: choose   A: join   B: back");
+        String keys = text("Haut / bas : choisir   A : rejoindre   X : favori   B : retour", "Up / down: choose   A: join   X: favorite   B: back");
         return detail.isEmpty() || state.equals("error") ? keys : detail + "   —   " + keys;
     }
 
@@ -1472,6 +1504,9 @@ final class ConsoleMenu extends Dialog {
             case KeyEvent.KEYCODE_BUTTON_B:
             case KeyEvent.KEYCODE_BACK:
                 if (down && event.getRepeatCount() == 0) back();
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_X:
+                if (down && event.getRepeatCount() == 0) toggleFavorite();
                 return true;
             case KeyEvent.KEYCODE_BUTTON_START:
             case KeyEvent.KEYCODE_BUTTON_SELECT:
