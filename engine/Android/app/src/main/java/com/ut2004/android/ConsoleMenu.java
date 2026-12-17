@@ -91,7 +91,7 @@ final class ConsoleMenu extends Dialog {
 
     static final String PREF_CAMPAIGN = "consoleCampaign", PREF_TOUR_NAME = "consoleTourName", PREF_TOUR_TEAM = "consoleTourTeam";
 
-    private enum Screen { MAIN, QUICK, HOST, JOIN, BROWSE, SOLO, TUTORIALS, TOUR, TOUR_NEW, TOUR_DELETE, TOUR_HUB, SETTINGS, PLAYER, AUDIO, VIDEO, GAME }
+    private enum Screen { MAIN, QUICK, HOST, JOIN, BROWSE, SOLO, TUTORIALS, TOUR, TOUR_NEW, TOUR_DELETE, TOUR_HUB, TOUR_REPLAY, SETTINGS, PLAYER, AUDIO, VIDEO, GAME }
 
     /** One line of the menu: what a tap or A does, and what left and right do. */
     private static final class Row {
@@ -308,6 +308,7 @@ final class ConsoleMenu extends Dialog {
             case TOUR_DELETE: buildTour(true); break;
             case TOUR_NEW: buildTourNew(); break;
             case TOUR_HUB: buildTourHub(); break;
+            case TOUR_REPLAY: buildTourReplay(); break;
             case SETTINGS: buildSettings(); break;
             case PLAYER: buildPlayer(); break;
             case AUDIO: buildSettingsPage(text("AUDIO", "AUDIO"),
@@ -733,6 +734,7 @@ final class ConsoleMenu extends Dialog {
                                     + (s.lastChange >= 0 ? "+" : "") + money(s.lastChange), s.lastWon ? GOLD : 0xFFE08A7A, null);
                 }
                 String[] names = french ? Campaign.LADDERS_FR : Campaign.LADDERS_EN;
+                final List<Campaign.Ladder> replayable = new ArrayList<Campaign.Ladder>();
                 String file = null;
                 for (final Campaign.Ladder l : s.ladders) {
                     String name = l.id < names.length ? names[l.id] : "Ladder " + l.id;
@@ -741,11 +743,18 @@ final class ConsoleMenu extends Dialog {
                         continue;
                     }
                     final boolean done = l.length > 0 && l.rung >= l.length;
+                    if (l.rung > 0) replayable.add(l);
                     String value = done ? text("terminé", "completed")
                             : (l.rung + 1) + "/" + l.length + "  " + Campaign.pretty(l.level)
                                     + (l.prize > 0 ? "  " + money(l.entryFee) + " → " + money(l.prize) : "");
                     infoRow(name, value, done ? 0xFF9FB4E0 : GOLD, done ? null : new Runnable() {
                         @Override public void run() { playLadder(l); }
+                    });
+                }
+                for (final Campaign.Ladder l : replayable) {
+                    String name = l.id < names.length ? names[l.id] : "Ladder " + l.id;
+                    infoRow(text("Rejouer : ", "Replay: ") + name, text("matchs déjà gagnés", "matches already won"), 0xFF9FB4E0, new Runnable() {
+                        @Override public void run() { replayLadder = l; show(Screen.TOUR_REPLAY); }
                     });
                 }
                 if (s.roster.size() > 0) {
@@ -760,9 +769,43 @@ final class ConsoleMenu extends Dialog {
         });
     }
 
-    private void playLadder(Campaign.Ladder l) {
+    private Campaign.Ladder replayLadder;
+
+    /** The matches of a ladder already played: one can be played again (the ladder does not move on for it). */
+    private void buildTourReplay() {
+        final Campaign.Ladder l = replayLadder;
+        String[] names = french ? Campaign.LADDERS_FR : Campaign.LADDERS_EN;
+        title.setText(text("REJOUER : ", "REPLAY: ") + (l != null && l.id < names.length ? names[l.id].toUpperCase(Locale.ROOT) : ""));
+        hint.setText(text("A : rejouer ce match   B : retour   Un match rejoué ne fait pas avancer l'échelle.",
+                "A: play it again   B: back   A replayed match does not move the ladder on."));
+        if (l == null) { show(Screen.TOUR_HUB); return; }
+        note(text("Lecture des matchs…", "Reading the matches…"));
+        campaign("rungs\t" + l.id, new Answer() {
+            @Override public void got(String answer) {
+                rows.clear();
+                list.removeAllViews();
+                for (String line : answer.split("\n")) {
+                    final String[] f = line.split("\t", -1);
+                    if (f.length < 8 || !f[0].equals("rung")) continue;
+                    final int rung = Integer.parseInt(f[1].trim());
+                    String value = Campaign.pretty(f[2]) + (f[4].isEmpty() || f[4].indexOf('.') >= 0 ? "" : " vs " + f[4]);
+                    infoRow((rung + 1) + "/" + l.length, value, GOLD, new Runnable() {
+                        @Override public void run() { playLadder(l, rung); }
+                    });
+                }
+                if (rows.isEmpty()) note(text("Aucun match à rejouer.", "No match to play again."));
+                int first = 0;
+                for (int i = 0; i < rows.size(); i++) if (rows.get(i).click != null) { first = i; break; }
+                select(first);
+            }
+        });
+    }
+
+    private void playLadder(Campaign.Ladder l) { playLadder(l, -1); }
+
+    private void playLadder(Campaign.Ladder l, int rung) {
         waiting(text("Préparation du match…", "Preparing the match…"));
-        campaign("play\t" + l.id + "\t" + Campaign.hireList(host.gameRoot()), new Answer() {
+        campaign("play\t" + l.id + "\t" + Campaign.hireList(host.gameRoot()) + (rung >= 0 ? "\t" + rung : ""), new Answer() {
             @Override public void got(String answer) {
                 String[] f = answer.trim().split("\t");
                 if (f[0].equals("ok")) {
@@ -1381,6 +1424,7 @@ final class ConsoleMenu extends Dialog {
             case TUTORIALS: show(Screen.SOLO); break;
             case TOUR: show(Screen.SOLO); break;
             case TOUR_NEW: case TOUR_DELETE: show(Screen.TOUR); break;
+            case TOUR_REPLAY: show(Screen.TOUR_HUB); break;
             case TOUR_HUB:
                 host.prefs().edit().putBoolean(PREF_CAMPAIGN, false).apply();
                 campaign("close", null);

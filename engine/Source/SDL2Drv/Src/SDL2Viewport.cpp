@@ -607,8 +607,8 @@ static const BYTE GPadButtonMap[SDL_CONTROLLER_BUTTON_MAX] =
     /* START         */ IK_Escape,  // menu
     /* LEFTSTICK     */ IK_Joy8,    // Duck
     /* RIGHTSTICK    */ IK_Joy9,    // Use (enter a vehicle)
-    /* LEFTSHOULDER  */ IK_Joy11,   // AltFire
-    /* RIGHTSHOULDER */ IK_Joy12,   // Fire
+    /* LEFTSHOULDER  */ IK_Joy16,   // PrevWeapon (L1)
+    /* RIGHTSHOULDER */ IK_Joy14,   // NextWeapon (R1); the triggers fire
     /* DPAD_UP       */ IK_Joy13,   // InventoryPrevious
     /* DPAD_DOWN     */ IK_Joy15,   // InventoryNext
     /* DPAD_LEFT     */ IK_Joy16,   // PrevWeapon

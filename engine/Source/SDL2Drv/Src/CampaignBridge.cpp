@@ -290,7 +290,7 @@ std::vector<std::string> Elements( const std::string& Text )
 	return Out;
 }
 
-std::string Play( FContext& C, int Ladder, const std::string& Candidates )
+std::string Play( FContext& C, int Ladder, const std::string& Candidates, int Rung = -1 )
 {
 	UObject* GP = C.Game ? C.Game->CurrentGameProfile : NULL;
 	if( !GP ) return "error\tno profile\n";
@@ -298,8 +298,10 @@ std::string Play( FContext& C, int Ladder, const std::string& Candidates )
 	if( Ladder < 0 || Ladder >= (int)Progress.size() || atoi( Progress[Ladder].c_str() ) < 0 ) return "error\tlocked\n";
 	// the match to play: the next one of this ladder
 	SetProp( GP, TEXT("CurrentLadder"), std::to_string( Ladder ) );
-	SetProp( GP, TEXT("CurrentMenuRung"), Progress[Ladder] );
-	Call( C, GP, TEXT("GetMatchInfo"), std::to_string( Ladder ), Progress[Ladder] );
+	// Rung >= 0: a match already played, again (the game does not move the ladder on for it, LadderProgress > rung)
+	std::string RungText = ( Rung >= 0 && Rung < atoi( Progress[Ladder].c_str() ) ) ? std::to_string( Rung ) : Progress[Ladder];
+	SetProp( GP, TEXT("CurrentMenuRung"), RungText );
+	Call( C, GP, TEXT("GetMatchInfo"), std::to_string( Ladder ), RungText );
 	UObject* M = GLastObject;
 	if( !M ) return "error\tno match\n";
 	// the teammates it needs: half the bots, in a team game
@@ -383,7 +385,28 @@ std::string AndroidCampaignRequest( APlayerController* PC, const std::string& Re
 		debugf( TEXT("Campaign: profile %s saved: %s"), *Wide( A[1] ), *Wide( Saved ) );
 		return Status( C );
 	}
-	if( Verb == "play" && A.size() >= 2 ) return Play( C, atoi( A[1].c_str() ), A.size() >= 3 ? A[2] : std::string() );
+	if( Verb == "play" && A.size() >= 2 ) return Play( C, atoi( A[1].c_str() ), A.size() >= 3 ? A[2] : std::string(), A.size() >= 4 ? atoi( A[3].c_str() ) : -1 );
+	if( Verb == "rungs" && A.size() >= 2 )
+	{
+		// the matches of a ladder already played: rung, map, game, enemy, entry fee, prize, bots
+		UObject* GP = C.Game ? C.Game->CurrentGameProfile : NULL;
+		if( !GP ) return "error\tno profile\n";
+		int Ladder = atoi( A[1].c_str() );
+		std::vector<std::string> Progress = Elements( GetProp( GP, TEXT("LadderProgress") ) );
+		if( Ladder < 0 || Ladder >= (int)Progress.size() ) return "error\tunknown\n";
+		int Done = atoi( Progress[Ladder].c_str() );
+		std::string Out = "rungs\n";
+		for( int R = 0; R < Done; R++ )
+		{
+			Call( C, GP, TEXT("GetMatchInfo"), std::to_string( Ladder ), std::to_string( R ) );
+			UObject* M = GLastObject;
+			if( !M ) continue;
+			Out += "rung\t" + std::to_string( R ) + "\t" + GetProp( M, TEXT("LevelName") ) + "\t" + GetProp( M, TEXT("GameType") ) + "\t"
+				+ GetProp( M, TEXT("EnemyTeamName") ) + "\t" + GetProp( M, TEXT("EntryFee") ) + "\t" + GetProp( M, TEXT("PrizeMoney") ) + "\t"
+				+ GetProp( M, TEXT("NumBots") ) + "\n";
+		}
+		return Out;
+	}
 	return "error\tunknown\n";
 }
 
