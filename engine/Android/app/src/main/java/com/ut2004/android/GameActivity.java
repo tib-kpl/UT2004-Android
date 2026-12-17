@@ -117,6 +117,7 @@ public class GameActivity extends SDLActivity {
     // The game's own menu is up / a match (not the entry level) is running / run a console command on the engine thread.
     static native boolean nativeIsGuiActive();
     static native boolean nativeInMatch();
+    static native String nativeTopPage();
     static native void nativeExec(String command);
     /** The engine's own progress text (connecting, downloading, errors), one message per line. */
     static native String nativeProgress();
@@ -652,7 +653,7 @@ public class GameActivity extends SDLActivity {
 
     private ConsoleMenu consoleMenu;
     // Set once the player has answered the menu, until the game's own menu closes: it must not come straight back.
-    private boolean consoleSuppressed, wasInMatch;
+    private boolean consoleSuppressed, wasInMatch, pageOpened;
     private final Handler consolePoll = new Handler(Looper.getMainLooper());
     private final Runnable consoleTick = new Runnable() {
         @Override public void run() {
@@ -680,7 +681,13 @@ public class GameActivity extends SDLActivity {
         // A match just ended (left, or lost): the game opens its menu on the entry level, and it is the console menu's turn again.
         if (wasInMatch && !matchNow) consoleSuppressed = false;
         wasInMatch = matchNow;
-        if (!gui) { consoleSuppressed = false; return; }
+        if (!gui) { consoleSuppressed = false; pageOpened = false; return; }
+        if (pageOpened) {
+            // One of the game's own pages was opened from the console menu: back on its main menu, the console menu returns.
+            String top = "";
+            try { top = nativeTopPage(); } catch (Throwable t) { /* ignore */ }
+            if (top != null && top.toLowerCase(Locale.ROOT).contains("mainmenu")) { pageOpened = false; consoleSuppressed = false; }
+        }
         if (consoleSuppressed || !launcherPrefs().getBoolean(ConsoleMenu.PREF_ENABLED, false)) return;
         if ((consoleMenu != null && consoleMenu.isShowing()) || (settingsMenu != null && settingsMenu.isShowing())) return;
         boolean inMatch;
@@ -698,6 +705,7 @@ public class GameActivity extends SDLActivity {
             }
             @Override public void exec(String command) {
                 consoleSuppressed = true;
+                if (command.startsWith("androidmenu ")) pageOpened = true;
                 if (command.startsWith("start ")) showLoader(true, null);
                 if (command.startsWith("open ")) {
                     // "open DM-Map?..." is a local map; "open 1.2.3.4:7777?password=..." is a server (address without the password).

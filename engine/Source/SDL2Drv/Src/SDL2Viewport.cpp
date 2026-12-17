@@ -243,6 +243,8 @@ static std::vector<std::string>        GAndroidCmdQueue;
 // The game's own menu (the GUI controller) is up, and a match (not the entry level) is running: read by the console menu.
 static volatile bool                   GAndroidGuiActive = false;
 static volatile bool                   GAndroidInMatch = false;
+// Class name of the game's page on top of its menu stack ("UT2k4MainMenu"...): the console menu returns when it is the main menu again.
+static char                            GAndroidTopPage[64] = "";
 // What the engine tells the player while it connects and loads (APlayerController::ProgressMessage, localized), for the loading screen.
 static std::mutex                      GAndroidProgressMutex;
 static std::string                     GAndroidProgress;
@@ -461,6 +463,12 @@ JNIEXPORT jboolean JNICALL
 Java_com_ut2004_android_GameActivity_nativeInMatch( JNIEnv*, jclass )
 {
     return GAndroidInMatch ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_ut2004_android_GameActivity_nativeTopPage( JNIEnv* Env, jclass )
+{
+    return Env->NewStringUTF( GAndroidTopPage );
 }
 
 JNIEXPORT jstring JNICALL
@@ -2165,6 +2173,25 @@ void USDL2Viewport::UpdateInput( UBOOL Reset, FLOAT DeltaSeconds )
     // overlay should see.
     GAndroidMenuVisible = bShowWindowsMouse ? true : false;
     GAndroidGuiActive = Menu ? true : false;
+    {
+        char Top[64] = "";
+        if( Menu )
+        {
+            FName Wanted( TEXT("ActivePage"), FNAME_Find );
+            for( TFieldIterator<UObjectProperty> It( GUIController->GetClass() ); It && Wanted != NAME_None; ++It )
+                if( It->GetFName() == Wanted )
+                {
+                    UObject* Page = *(UObject**)( (BYTE*)GUIController + It->Offset );
+                    if( Page )
+                    {
+                        const ANSICHAR* Name = appToAnsi( Page->GetClass()->GetName() );
+                        if( Name ) strncpy( Top, Name, sizeof(Top) - 1 );
+                    }
+                    break;
+                }
+        }
+        strncpy( GAndroidTopPage, Top, sizeof(GAndroidTopPage) );
+    }
     GAndroidInMatch = ( Actor && Actor->XLevel && Actor->XLevel->GetOuter()
                         && appStricmp( Actor->XLevel->GetOuter()->GetName(), TEXT("Entry") ) != 0 ) ? true : false;
     // Connecting to a server (or loading its level) is not being in a match yet: the loading screen stays up, with its Cancel.
@@ -2205,7 +2232,17 @@ void USDL2Viewport::UpdateInput( UBOOL Reset, FLOAT DeltaSeconds )
             if( Commands[i].compare( 0, sizeof(Prefix) - 1, Prefix ) == 0 )
             {
                 if( Actor )
-                    Actor->eventClientOpenMenu( FString( appFromAnsi( Commands[i].c_str() + sizeof(Prefix) - 1 ) ), 0, FString(), FString() );
+                {
+                    const char* Page = Commands[i].c_str() + sizeof(Prefix) - 1;
+                    // "!Class": the game's own menus are closed first, so that closing the page leaves no official menu behind it.
+                    if( *Page == '!' )
+                    {
+                        Page++;
+                        if( GUIController )
+                            GUIController->eventCloseAll( 1, 1 );
+                    }
+                    Actor->eventClientOpenMenu( FString( appFromAnsi( Page ) ), 0, FString(), FString() );
+                }
                 continue;
             }
             Client->Engine->Exec( appFromAnsi( Commands[i].c_str() ), *GLog );

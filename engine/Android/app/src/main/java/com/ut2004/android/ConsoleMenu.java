@@ -339,7 +339,7 @@ final class ConsoleMenu extends Dialog {
                 @Override public void run() { show(Screen.QUICK); }
             });
             entry(text("Communauté", "Community"), false, new Runnable() {
-                @Override public void run() { host.showOfficialMenuOnce(); dismiss(); }
+                @Override public void run() { host.exec("androidmenu !GUI2K4.UT2K4ModsAndDemos"); dismiss(); }
             });
         }
         entry(text("Paramètres", "Settings"), false, new Runnable() {
