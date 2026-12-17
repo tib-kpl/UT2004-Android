@@ -91,7 +91,7 @@ final class ConsoleMenu extends Dialog {
 
     static final String PREF_CAMPAIGN = "consoleCampaign", PREF_TOUR_NAME = "consoleTourName", PREF_TOUR_TEAM = "consoleTourTeam";
 
-    private enum Screen { MAIN, QUICK, HOST, JOIN, BROWSE, SOLO, TUTORIALS, TOUR, TOUR_NEW, TOUR_DELETE, TOUR_HUB, TOUR_REPLAY, SETTINGS, PLAYER, AUDIO, VIDEO, GAME }
+    private enum Screen { MAIN, QUICK, HOST, JOIN, BROWSE, SOLO, TUTORIALS, TOUR, TOUR_NEW, TOUR_DELETE, TOUR_HUB, TOUR_REPLAY, SCORES, SETTINGS, PLAYER, AUDIO, VIDEO, GAME }
 
     /** One line of the menu: what a tap or A does, and what left and right do. */
     private static final class Row {
@@ -309,6 +309,7 @@ final class ConsoleMenu extends Dialog {
             case TOUR_NEW: buildTourNew(); break;
             case TOUR_HUB: buildTourHub(); break;
             case TOUR_REPLAY: buildTourReplay(); break;
+            case SCORES: buildScores(); break;
             case SETTINGS: buildSettings(); break;
             case PLAYER: buildPlayer(); break;
             case AUDIO: buildSettingsPage(text("AUDIO", "AUDIO"),
@@ -342,6 +343,11 @@ final class ConsoleMenu extends Dialog {
             });
             entry(text("Communauté", "Community"), false, new Runnable() {
                 @Override public void run() { host.exec("androidmenu !GUI2K4.UT2K4ModsAndDemos"); dismiss(); }
+            });
+        }
+        if (inMatch) {
+            entry(text("Scores", "Scores"), false, new Runnable() {
+                @Override public void run() { show(Screen.SCORES); }
             });
         }
         entry(text("Paramètres", "Settings"), false, new Runnable() {
@@ -462,6 +468,85 @@ final class ConsoleMenu extends Dialog {
             });
         }
     }
+
+    // ---- the scores of the match in progress ----------------------------------------------------
+
+    private void buildScores() {
+        title.setText(text("SCORES", "SCORES"));
+        hint.setText(text("A : actualiser   B : retour", "A: refresh   B: back"));
+        note(text("Lecture des scores…", "Reading the scores…"));
+        campaign("scores", new Answer() {
+            @Override public void got(String answer) {
+                rows.clear();
+                list.removeAllViews();
+                final List<String[]> players = new ArrayList<String[]>();
+                myRow = -1;
+                String[] teams = new String[2];
+                boolean teamGame = false;
+                String game = "";
+                for (String line : answer.split("\n")) {
+                    String[] f = line.split("\t", -1);
+                    if (f[0].equals("game") && f.length >= 7) {
+                        game = f[1];
+                        teamGame = f[2].equals("1");
+                        int goal = (int) scoreNum(f[3]), limit = (int) scoreNum(f[4]), left = (int) scoreNum(f[5]);
+                        String info = (goal > 0 ? text("Objectif ", "Goal ") + goal : "")
+                                + (limit > 0 ? (goal > 0 ? "   " : "") + text("Temps restant ", "Time left ") + (left / 60) + ":" + (left % 60 < 10 ? "0" : "") + (left % 60) : "");
+                        infoRow(game.isEmpty() ? text("Partie", "Match") : game, info, GOLD, null);
+                    } else if (f[0].equals("team") && f.length >= 4) {
+                        int t = (int) scoreNum(f[1]);
+                        if (t >= 0 && t < 2) teams[t] = f[2] + "\t" + (int) scoreNum(f[3]);
+                    } else if (f[0].equals("player") && f.length >= 10) {
+                        players.add(f);
+                    }
+                }
+                if (players.isEmpty() && rows.isEmpty()) {
+                    note(text("Pas de scores pour le moment.", "No scores right now."));
+                    select(0);
+                    return;
+                }
+                java.util.Collections.sort(players, new java.util.Comparator<String[]>() {
+                    @Override public int compare(String[] a, String[] b) { return Double.compare(scoreNum(b[2]), scoreNum(a[2])); }
+                });
+                if (teamGame) {
+                    for (int t = 0; t < 2; t++) {
+                        if (teams[t] == null) continue;
+                        String[] tf = teams[t].split("\t");
+                        infoRow((t == 0 ? text("Équipe rouge", "Red team") : text("Équipe bleue", "Blue team")) + (tf.length > 0 && !tf[0].isEmpty() ? " — " + tf[0] : ""),
+                                tf.length > 1 ? tf[1] : "", t == 0 ? 0xFFE08A7A : 0xFF7FA8E8, null);
+                        for (String[] p : players) if ((int) scoreNum(p[5]) == t && !p[7].equals("1")) playerRow(p);
+                    }
+                    for (String[] p : players) if ((int) scoreNum(p[5]) < 0 && !p[7].equals("1")) playerRow(p);
+                } else {
+                    for (String[] p : players) if (!p[7].equals("1")) playerRow(p);
+                }
+                StringBuilder spec = new StringBuilder();
+                for (String[] p : players) if (p[7].equals("1")) { if (spec.length() > 0) spec.append(", "); spec.append(p[1]); }
+                if (spec.length() > 0) infoRow(text("Spectateurs", "Spectators"), spec.toString(), 0xFF9FB4E0, null);
+                // A refreshes; the focus goes to the player's own line.
+                int mine = myRow;
+                if (mine < 0) for (int i = 0; i < rows.size(); i++) if (rows.get(i).click != null) { mine = i; break; }
+                select(Math.max(0, mine));
+            }
+        });
+    }
+
+    private static double scoreNum(String s) {
+        try { return Double.parseDouble(s.trim()); } catch (NumberFormatException e) { return 0; }
+    }
+
+    /** One player: name (marked when it is the player), score, kills / deaths. Choosing it refreshes the board. */
+    private void playerRow(String[] p) {
+        boolean me = p[9].equals("1");
+        String name = (me ? "▶ " : "") + p[1] + (p[6].equals("1") ? " (bot)" : "");
+        String value = (int) scoreNum(p[2]) + text("  pts   ", "  pts   ") + (int) scoreNum(p[4]) + " / " + (int) scoreNum(p[3]);
+        infoRow(name, value, me ? GOLD : 0xFFE6ECFF, new Runnable() {
+            @Override public void run() { show(Screen.SCORES); }
+        });
+        if (me) myRow = rows.size() - 1;
+    }
+
+    private int myRow = -1;
 
     // ---- the campaign -----------------------------------------------------------------------------
 

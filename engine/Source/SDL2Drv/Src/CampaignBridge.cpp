@@ -373,9 +373,35 @@ std::string Play( FContext& C, int Ladder, const std::string& Candidates, int Ru
 
 }	// namespace
 
+// The scoreboard of the match being played (also when it is a server's): the game, the teams, the players.
+std::string Scores( APlayerController* PC )
+{
+	if( !PC || !PC->Level ) return "error\tno game\n";
+	AGameReplicationInfo* G = PC->Level->GRI;
+	if( !G ) return "error\tno scoreboard\n";
+	std::string Out = "scores\n";
+	Out += "game\t" + Narrow( G->GameName ) + "\t" + ( G->bTeamGame ? "1" : "0" ) + "\t" + std::to_string( G->GoalScore ) + "\t"
+		+ std::to_string( G->TimeLimit ) + "\t" + std::to_string( G->RemainingTime ) + "\t" + std::to_string( G->ElapsedTime ) + "\n";
+	for( int T = 0; T < 2; T++ )
+		if( G->Teams[T] )
+			Out += "team\t" + std::to_string( T ) + "\t" + GetProp( G->Teams[T], TEXT("TeamName") ) + "\t" + GetProp( G->Teams[T], TEXT("Score") ) + "\n";
+	for( INT i = 0; i < G->PRIArray.Num(); i++ )
+	{
+		APlayerReplicationInfo* R = G->PRIArray(i);
+		if( !R ) continue;
+		bool Spectator = R->bIsSpectator || R->bOnlySpectator;
+		Out += "player\t" + Narrow( R->PlayerName ) + "\t" + GetProp( R, TEXT("Score") ) + "\t" + GetProp( R, TEXT("Deaths") ) + "\t"
+			+ std::to_string( R->Kills ) + "\t" + ( R->Team ? GetProp( R->Team, TEXT("TeamIndex") ) : std::string( "-1" ) ) + "\t"
+			+ ( R->bBot ? "1" : "0" ) + "\t" + ( Spectator ? "1" : "0" ) + "\t" + std::to_string( (int)R->Ping ) + "\t"
+			+ ( R == PC->PlayerReplicationInfo ? "1" : "0" ) + "\n";
+	}
+	return Out;
+}
+
 // The request is "verb TAB args...". Called by the engine thread.
 std::string AndroidCampaignRequest( APlayerController* PC, const std::string& Request )
 {
+	if( Request == "scores" ) return Scores( PC );
 	if( !PC || !PC->Level || !PC->Level->Game ) return "error\tno game\n";
 	FContext C;
 	C.PC = PC;
