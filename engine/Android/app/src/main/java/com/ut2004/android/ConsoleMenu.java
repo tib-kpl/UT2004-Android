@@ -1435,6 +1435,7 @@ final class ConsoleMenu extends Dialog {
             Row row = rows.get(k);
             row.view.setSelected(k == selected);
             row.emblem.setVisibility(k == selected ? View.VISIBLE : View.INVISIBLE);
+            scrollLongText(row.view, k == selected);
         }
         spinEmblem(rows.get(selected).emblem);
         final View v = rows.get(selected).view;
@@ -1448,6 +1449,20 @@ final class ConsoleMenu extends Dialog {
                 scroll.requestChildRectangleOnScreen(list, r, false);
             }
         });
+    }
+
+    /** A one-line text that is cut off ("…") scrolls on the selected row, so it can be read in full. */
+    private void scrollLongText(View row, boolean on) {
+        if (!(row instanceof ViewGroup)) return;
+        ViewGroup g = (ViewGroup) row;
+        for (int c = 0; c < g.getChildCount(); c++) {
+            View v = g.getChildAt(c);
+            if (!(v instanceof TextView) || ((TextView) v).getMaxLines() != 1) continue;
+            TextView t = (TextView) v;
+            t.setEllipsize(on ? android.text.TextUtils.TruncateAt.MARQUEE : android.text.TextUtils.TruncateAt.END);
+            if (on) { t.setMarqueeRepeatLimit(-1); t.setHorizontallyScrolling(true); t.setSelected(true); }
+            else t.setHorizontallyScrolling(false);
+        }
     }
 
     private android.animation.ObjectAnimator spin;
