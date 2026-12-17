@@ -51,6 +51,17 @@ final class EngineSettingsPanel extends ContextWrapper {
     }
 
     private void display() {
+        menu.section(text("Préréglage de performances", "Performance preset"));
+        menu.choice(text("Préréglage", "Preset"), new String[]{text("— choisir —", "— choose —"), text("Qualité", "Quality"),
+                        text("Équilibré", "Balanced"), text("Économe", "Light")}, 0, 0, this::applyPreset);
+        menu.note(text("Règle d'un coup la résolution, les textures, le filtrage et les effets (halos, ombres, impacts, météo). "
+                        + "Qualité : tout au maximum. Équilibré : 75 %, textures hautes, filtrage 4x, sans ombres projetées. "
+                        + "Économe : 66 %, textures normales, sans filtrage ni effets. Prend effet au prochain lancement ; "
+                        + "chaque réglage reste modifiable ensuite dans le menu du jeu (Paramètres > Affichage).",
+                "Sets resolution, textures, filtering and effects (coronas, shadows, decals, weather) at once. "
+                        + "Quality: everything at maximum. Balanced: 75%, high textures, 4x filtering, no projected shadows. "
+                        + "Light: 66%, normal textures, no filtering or effects. Takes effect at the next start; "
+                        + "each setting can still be changed afterwards in the game's menu (Settings > Display)."));
         menu.section(text("Résolution", "Resolution"));
         final int[] percents = {100, 85, 75, 66, 50};
         int current = prefs.getInt(GameActivity.PREF_RENDER_SCALE, 100), at = 0;
@@ -76,6 +87,23 @@ final class EngineSettingsPanel extends ContextWrapper {
                         + "Faites-le glisser au doigt pour le placer où vous voulez ; sa place et son état sont gardés pour les prochains lancements.",
                 "A small translucent counter (black plate, white text): the frames the engine really draws per second. "
                         + "Drag it with a finger to place it anywhere; its place and state are kept for the next starts."));
+    }
+
+    /** 1 Quality, 2 Balanced, 3 Light: resolution (this panel) and the game's own display settings (kept for the next starts). */
+    private void applyPreset(int index) {
+        if (index < 1) return;
+        int[] scale = {100, 75, 66};
+        String[] tex = {"UltraHigh", "High", "Normal"}, aniso = {"16.0", "4.0", "1.0"};
+        String[] decals = {"True", "True", "False"}, coronas = {"True", "True", "False"}, shadows = {"True", "False", "False"},
+                weather = {"True", "True", "False"};
+        int k = index - 1;
+        prefs.edit().putInt(GameActivity.PREF_RENDER_SCALE, scale[k]).apply();
+        GameSettings.keep(prefs, GameSettings.TEXTURES, tex[k]);
+        GameSettings.keep(prefs, GameSettings.ANISOTROPY, aniso[k]);
+        GameSettings.keep(prefs, GameSettings.DECALS, decals[k]);
+        GameSettings.keep(prefs, GameSettings.CORONAS, coronas[k]);
+        GameSettings.keep(prefs, GameSettings.PROJECTORS, shadows[k]);
+        GameSettings.keep(prefs, GameSettings.WEATHER, weather[k]);
     }
 
     private void controls() {
