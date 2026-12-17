@@ -1548,6 +1548,8 @@ void UGL4ESRenderDevice::UpscaleDraw( UViewport* Viewport )
 	SDL_GL_GetDrawableSize( (SDL_Window*)Viewport->GetWindow(), &DW, &DH );
 	if( DW <= 0 || DH <= 0 )
 		return;
+	// The engine caches what it set (blending, culling, textures...): everything touched here is put back afterwards.
+	glPushAttrib( GL_ALL_ATTRIB_BITS );
 	glBindFramebufferEXT( GL_FRAMEBUFFER_EXT, 0 );
 	glViewport( 0, 0, DW, DH );
 	glDisable( GL_SCISSOR_TEST );
@@ -1570,10 +1572,7 @@ void UGL4ESRenderDevice::UpscaleDraw( UViewport* Viewport )
 	glTexCoord2f( 0.f, 2.f ); glVertex2f( -1.f,  3.f );
 	glEnd();
 	glUseProgram( 0 );
-	glDepthMask( GL_TRUE );
-	glEnable( GL_DEPTH_TEST );
-	glEnable( GL_SCISSOR_TEST );
-	glBindTexture( GL_TEXTURE_2D, 0 );
+	glPopAttrib();
 }
 
 //

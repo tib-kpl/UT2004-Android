@@ -256,7 +256,7 @@ final class ConsoleMenu extends Dialog {
         gear.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
         gear.setGravity(Gravity.CENTER);
         gear.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { dismiss(); host.openAndroidSettings(); }
+            @Override public void onClick(View v) { host.openAndroidSettings(); }
         });
         FrameLayout.LayoutParams gearParams = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.TOP | Gravity.END);
         gearParams.topMargin = dp(10);
@@ -1513,8 +1513,7 @@ final class ConsoleMenu extends Dialog {
                 if (code == KeyEvent.KEYCODE_BUTTON_START) startHeld = down; else selectHeld = down;
                 if (down && startHeld && selectHeld) {
                     startHeld = selectHeld = false;
-                    dismiss();
-                    host.openAndroidSettings();
+                    host.openAndroidSettings();   // this menu stays behind: no flash of the official one
                 }
                 return true;
             default:
