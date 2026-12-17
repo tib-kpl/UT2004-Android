@@ -12,6 +12,7 @@ set(SRC_FILES
   "Src/SDL2InputTest.cpp"
   "Src/SDL2Viewport.cpp"
   "Src/ServerBrowser.cpp"
+  "Src/CampaignBridge.cpp"
 )
 
 add_library(${PROJECT_NAME} ${LIB_TYPE} ${SRC_FILES})

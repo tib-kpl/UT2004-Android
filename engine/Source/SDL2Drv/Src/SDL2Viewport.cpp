@@ -2205,6 +2205,11 @@ void USDL2Viewport::UpdateInput( UBOOL Reset, FLOAT DeltaSeconds )
         }
     }
 
+    {
+        extern void AndroidCampaignTick( APlayerController* PC );
+        AndroidCampaignTick( Actor );
+    }
+
     // Textures asked for by the Android UI (map pictures), one per tick so a load never stalls a frame for long.
     {
         FAndroidShotRequest Request;

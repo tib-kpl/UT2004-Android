@@ -120,6 +120,8 @@ public class GameActivity extends SDLActivity {
     static native void nativeExec(String command);
     /** The engine's own progress text (connecting, downloading, errors), one message per line. */
     static native String nativeProgress();
+    /** A request to the campaign bridge (CampaignBridge.cpp): tab-separated words in, lines of text out. Blocks: never on the UI thread. */
+    static native String nativeCampaign(String request);
     /** The engine's last "FailCode" (why a server refused the player), or an empty string; reset clears it. */
     static native String nativeFailCode(boolean reset);
     /** Asks the server at host:port for its name, map and players (about 2 s at most): "none", "dns" or "ok" then tab-separated fields. */
@@ -159,6 +161,8 @@ public class GameActivity extends SDLActivity {
     protected void onCreate(Bundle savedInstanceState) {
         // Must run before super.onCreate(): super.onCreate() spins up the SDL thread that calls
         // SDL_main, and the engine's appBaseDir()/appInit() read the env + cwd set here.
+        // A campaign is only "in progress" while this process runs (the profile is in the engine's memory).
+        launcherPrefs().edit().putBoolean(ConsoleMenu.PREF_CAMPAIGN, false).apply();
         File dataRoot = resolveDataRoot();
         dataRootDir = dataRoot; // the engine thread reads the language from it as soon as super.onCreate starts it
         Storage.installSystemFiles(this, dataRoot);
@@ -589,7 +593,7 @@ public class GameActivity extends SDLActivity {
 
     private ConsoleMenu consoleMenu;
     // Set once the player has answered the menu, until the game's own menu closes: it must not come straight back.
-    private boolean consoleSuppressed;
+    private boolean consoleSuppressed, wasInMatch;
     private final Handler consolePoll = new Handler(Looper.getMainLooper());
     private final Runnable consoleTick = new Runnable() {
         @Override public void run() {
@@ -614,6 +618,9 @@ public class GameActivity extends SDLActivity {
         boolean matchNow;
         try { matchNow = nativeInMatch(); } catch (Throwable t) { matchNow = false; }
         updateLoader(gui, matchNow);
+        // A match just ended (left, or lost): the game opens its menu on the entry level, and it is the console menu's turn again.
+        if (wasInMatch && !matchNow) consoleSuppressed = false;
+        wasInMatch = matchNow;
         if (!gui) { consoleSuppressed = false; return; }
         if (consoleSuppressed || !launcherPrefs().getBoolean(ConsoleMenu.PREF_ENABLED, false)) return;
         if ((consoleMenu != null && consoleMenu.isShowing()) || (settingsMenu != null && settingsMenu.isShowing())) return;
@@ -656,6 +663,10 @@ public class GameActivity extends SDLActivity {
             @Override public void quitGame() { nativeSendQuit(); }
             @Override public void joinServer(String address, String password, int players, int max) {
                 GameActivity.this.joinServer(address, password, players, max);
+            }
+            @Override public void campaignStarted() {
+                consoleSuppressed = true;
+                showLoader(true, null);
             }
             @Override public File gameRoot() { return dataRootDir; }
             @Override public android.content.SharedPreferences prefs() { return launcherPrefs(); }

@@ -57,6 +57,8 @@ final class ConsoleMenu extends Dialog {
         void showOfficialMenuOnce();
         void quitGame();
         File gameRoot();
+        /** A campaign match is starting: the loading screen. */
+        void campaignStarted();
         /** Joins a server: tests it, shows the connection and says why when it does not work. players/max: -1 when unknown. */
         void joinServer(String address, String password, int players, int max);
         SharedPreferences prefs();
@@ -87,7 +89,9 @@ final class ConsoleMenu extends Dialog {
 
     private static final int GOLD = 0xFFF2B82E, INK = 0xFFEAF1FF, MUTED = 0xFF8FA6C4, PANEL = 0xF0101B33;
 
-    private enum Screen { MAIN, QUICK, HOST, JOIN, BROWSE, SOLO, TUTORIALS, SETTINGS, PLAYER, AUDIO, VIDEO, GAME }
+    static final String PREF_CAMPAIGN = "consoleCampaign", PREF_TOUR_NAME = "consoleTourName", PREF_TOUR_TEAM = "consoleTourTeam";
+
+    private enum Screen { MAIN, QUICK, HOST, JOIN, BROWSE, SOLO, TUTORIALS, TOUR, TOUR_NEW, TOUR_DELETE, TOUR_HUB, SETTINGS, PLAYER, AUDIO, VIDEO, GAME }
 
     /** One line of the menu: what a tap or A does, and what left and right do. */
     private static final class Row {
@@ -259,7 +263,7 @@ final class ConsoleMenu extends Dialog {
         frame.addView(gear, gearParams);
 
         setContentView(frame);
-        show(Screen.MAIN);
+        show(!inMatch && host.prefs().getBoolean(PREF_CAMPAIGN, false) ? Screen.TOUR_HUB : Screen.MAIN);
         ui.postDelayed(rotateBackdrop, BACKDROP_MS);
         // Out of touch mode from the start: otherwise Android spends the first key a pad sends on leaving it.
         frame.post(new Runnable() {
@@ -276,6 +280,7 @@ final class ConsoleMenu extends Dialog {
     private LinearLayout leftPane, rightPane;
 
     private void show(Screen s) {
+        screenToken++;
         // The server list takes the whole width; the other screens leave the right side to the map picture.
         boolean wide = s == Screen.BROWSE;
         ((LinearLayout.LayoutParams) leftPane.getLayoutParams()).weight = wide ? 1f : 0.62f;
@@ -298,6 +303,10 @@ final class ConsoleMenu extends Dialog {
             case BROWSE: buildBrowse(); break;
             case SOLO: buildSolo(); break;
             case TUTORIALS: buildTutorials(); break;
+            case TOUR: buildTour(false); break;
+            case TOUR_DELETE: buildTour(true); break;
+            case TOUR_NEW: buildTourNew(); break;
+            case TOUR_HUB: buildTourHub(); break;
             case SETTINGS: buildSettings(); break;
             case PLAYER: buildPlayer(); break;
             case AUDIO: buildSettingsPage(text("AUDIO", "AUDIO"),
@@ -419,7 +428,7 @@ final class ConsoleMenu extends Dialog {
         title.setText(text("SOLO", "SINGLE PLAYER"));
         hint.setText(text("Croix : choisir   A : valider   B : retour", "D-pad: choose   A: select   B: back"));
         entry(text("Tournoi : profil et campagne", "Tournament: profile and campaign"), false, new Runnable() {
-            @Override public void run() { host.exec("androidmenu GUI2K4.UT2K4SP_Main"); dismiss(); }
+            @Override public void run() { show(Screen.TOUR); }
         });
         entry(text("Didacticiels", "Tutorials"), false, new Runnable() {
             @Override public void run() { show(Screen.TUTORIALS); }
@@ -450,6 +459,255 @@ final class ConsoleMenu extends Dialog {
                 @Override public void run() { back(); }
             });
         }
+    }
+
+    // ---- the campaign -----------------------------------------------------------------------------
+
+    private interface Answer { void got(String answer); }
+
+    /** A request to the campaign bridge, off the UI thread; the answer comes back on it, unless the screen has changed meanwhile. */
+    private void campaign(final String request, final Answer then) {
+        final int token = screenToken;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                String a;
+                try { a = GameActivity.nativeCampaign(request); } catch (Throwable t) { a = "error\tbridge\n"; }
+                final String answer = a;
+                if (then != null) ui.post(new Runnable() {
+                    @Override public void run() { if (token == screenToken) then.got(answer); }
+                });
+            }
+        }, "campaign").start();
+    }
+
+    private int screenToken;
+    private int tourDifficulty = 2, tourCharacter;
+    private List<String> tourPlayers;
+
+    /** A line of information that does nothing when chosen. */
+    private void infoRow(String name, String value, int color, Runnable action) {
+        Row r = row();
+        LinearLayout v = (LinearLayout) r.view;
+        TextView n = label(name, INK, false);
+        n.setMaxLines(1);
+        n.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        v.addView(n, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (value != null && !value.isEmpty()) {
+            TextView t = label(value, color, true);
+            t.setGravity(Gravity.END);
+            t.setMaxLines(1);
+            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            v.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.6f));
+        }
+        r.click = action;
+    }
+
+    private void note(String text) {
+        Row r = row();
+        ((LinearLayout) r.view).addView(label(text, 0xFF9FB4E0, false), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+    }
+
+    private void failure(String title, String message) {
+        new AlertDialog.Builder(activity, AlertDialog.THEME_DEVICE_DEFAULT_DARK).setTitle(title).setMessage(message)
+                .setPositiveButton("OK", null).show();
+    }
+
+    private void waiting(String what) {
+        rows.clear();
+        list.removeAllViews();
+        note(what);
+        select(0);
+    }
+
+    /** The profiles of the disk: to load one (or, when deleting, to delete one), and the way to make a new one. */
+    private void buildTour(final boolean deleting) {
+        title.setText(deleting ? text("SUPPRIMER UN PROFIL", "DELETE A PROFILE") : text("TOURNOI : PROFILS", "TOURNAMENT: PROFILES"));
+        hint.setText(text("A : choisir   B : retour", "A: choose   B: back"));
+        note(text("Lecture des profils…", "Reading the profiles…"));
+        campaign("profiles", new Answer() {
+            @Override public void got(String answer) {
+                rows.clear();
+                list.removeAllViews();
+                if (!deleting) {
+                    entry(text("Nouveau profil", "New profile"), true, new Runnable() {
+                        @Override public void run() { show(Screen.TOUR_NEW); }
+                    });
+                }
+                int count = 0;
+                for (final String name : answer.split("\n")) {
+                    if (name.trim().isEmpty() || name.startsWith("error")) continue;
+                    count++;
+                    entry(name.trim(), false, new Runnable() {
+                        @Override public void run() { if (deleting) confirmDelete(name.trim()); else loadProfile(name.trim()); }
+                    });
+                }
+                if (count == 0 && deleting) note(text("Aucun profil.", "No profile."));
+                if (!deleting && count > 0) {
+                    entry(text("Supprimer un profil…", "Delete a profile…"), false, new Runnable() {
+                        @Override public void run() { show(Screen.TOUR_DELETE); }
+                    });
+                }
+                if (!deleting && count == 0) note(text("Aucun profil : créez-en un pour commencer le tournoi.", "No profile yet: make one to start the tournament."));
+                select(0);
+            }
+        });
+    }
+
+    private void confirmDelete(final String name) {
+        new AlertDialog.Builder(activity, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+                .setTitle(text("Supprimer le profil", "Delete the profile"))
+                .setMessage(text("Supprimer « " + name + " » et toute sa progression ?", "Delete \"" + name + "\" and all its progress?"))
+                .setPositiveButton(text("Supprimer", "Delete"), new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        campaign("delete\t" + name, new Answer() { @Override public void got(String a) { show(Screen.TOUR_DELETE); } });
+                    }
+                })
+                .setNegativeButton(text("Annuler", "Cancel"), null).show();
+    }
+
+    private void loadProfile(String name) {
+        waiting(text("Chargement du profil…", "Loading the profile…"));
+        campaign("load\t" + name, new Answer() {
+            @Override public void got(String answer) {
+                Campaign.State s = Campaign.parse(answer);
+                if (!s.profile) {
+                    show(Screen.TOUR);
+                    failure(text("Profil impossible à charger", "Could not load the profile"),
+                            text("Le jeu n'a pas pu l'ouvrir (", "The game could not open it (") + s.error + ").");
+                    return;
+                }
+                host.prefs().edit().putBoolean(PREF_CAMPAIGN, true).apply();
+                show(Screen.TOUR_HUB);
+            }
+        });
+    }
+
+    /** Name, team, level and character, then the profile is made and the tournament opens on its first ladder. */
+    private void buildTourNew() {
+        title.setText(text("NOUVEAU PROFIL", "NEW PROFILE"));
+        hint.setText(text("A : saisir ou changer   B : retour", "A: type or change   B: back"));
+        String player = host.prefs().getString(GameSettings.PREF_PLAYER_NAME, "");
+        if (host.prefs().getString(PREF_TOUR_NAME, "").isEmpty()) host.prefs().edit().putString(PREF_TOUR_NAME, player.isEmpty() ? "Player" : player).apply();
+        if (host.prefs().getString(PREF_TOUR_TEAM, "").isEmpty()) host.prefs().edit().putString(PREF_TOUR_TEAM, "Team").apply();
+        textRow(text("Nom du joueur", "Player name"), PREF_TOUR_NAME, "Player", true);
+        textRow(text("Nom de l'équipe", "Team name"), PREF_TOUR_TEAM, "Team", false);
+        choice(text("Difficulté", "Difficulty"), french ? Campaign.DIFFICULTIES_FR : Campaign.DIFFICULTIES_EN, tourDifficulty, new IntSink() {
+            @Override public void set(int v) { tourDifficulty = v; }
+        });
+        if (tourPlayers == null) {
+            tourPlayers = Campaign.players(host.gameRoot());
+            tourCharacter = Math.max(0, tourPlayers.indexOf("Gorge"));
+        }
+        if (!tourPlayers.isEmpty()) {
+            choice(text("Personnage", "Character"), tourPlayers.toArray(new String[0]), tourCharacter, new IntSink() {
+                @Override public void set(int v) { tourCharacter = v; }
+            });
+        }
+        entry(text("Créer le profil", "Create the profile"), true, new Runnable() {
+            @Override public void run() { createProfile(); }
+        });
+    }
+
+    private void createProfile() {
+        String name = host.prefs().getString(PREF_TOUR_NAME, "Player").trim().replace(" ", "_");
+        String team = host.prefs().getString(PREF_TOUR_TEAM, "Team").trim();
+        if (name.isEmpty()) name = "Player";
+        if (team.isEmpty()) team = "Team";
+        if (name.length() > 16) name = name.substring(0, 16);
+        if (team.length() > 16) team = team.substring(0, 16);
+        String character = tourPlayers == null || tourPlayers.isEmpty() ? "Gorge" : tourPlayers.get(tourCharacter);
+        waiting(text("Création du profil…", "Making the profile…"));
+        campaign("create\t" + name + "\t" + team + "\t" + tourDifficulty + "\t" + character + "\t" + Campaign.TEAM_SYMBOL, new Answer() {
+            @Override public void got(String answer) {
+                Campaign.State s = Campaign.parse(answer);
+                if (!s.profile) {
+                    show(Screen.TOUR_NEW);
+                    failure(text("Profil non créé", "Profile not made"), s.error.equals("exists")
+                            ? text("Un profil porte déjà ce nom : changez le nom du joueur.", "A profile already has that name: change the player name.")
+                            : text("Le jeu n'a pas pu le créer (", "The game could not make it (") + s.error + ").");
+                    return;
+                }
+                host.prefs().edit().putBoolean(PREF_CAMPAIGN, true).apply();
+                show(Screen.TOUR_HUB);
+            }
+        });
+    }
+
+    private String money(int v) { return "$" + v; }
+
+    /** Where the player stands, the last match, and a row per ladder: the unlocked ones play their next match. */
+    private void buildTourHub() {
+        title.setText(text("TOURNOI", "TOURNAMENT"));
+        hint.setText(text("A : jouer le prochain match   B : changer de profil", "A: play the next match   B: change profile"));
+        note(text("Lecture du profil…", "Reading the profile…"));
+        campaign("status", new Answer() {
+            @Override public void got(String answer) {
+                final Campaign.State s = Campaign.parse(answer);
+                rows.clear();
+                list.removeAllViews();
+                if (!s.profile) {
+                    host.prefs().edit().putBoolean(PREF_CAMPAIGN, false).apply();
+                    show(Screen.TOUR);
+                    return;
+                }
+                infoRow(s.name + " — " + s.team, text("Fonds ", "Funds ") + money(s.balance), GOLD, null);
+                infoRow(s.difficulty >= 0 && s.difficulty < Campaign.DIFFICULTIES_FR.length
+                                ? (french ? Campaign.DIFFICULTIES_FR : Campaign.DIFFICULTIES_EN)[s.difficulty] : "" + s.difficulty,
+                        s.wins + text(" victoires / ", " wins / ") + s.matches + text(" matchs", " matches"), 0xFF9FB4E0, null);
+                if (s.hasLast) {
+                    infoRow(text("Dernier match", "Last match"),
+                            (s.lastWon ? text("victoire", "won") : text("défaite", "lost")) + "  " + Campaign.pretty(s.lastMap)
+                                    + (s.lastEnemy.isEmpty() || s.lastEnemy.indexOf('.') >= 0 ? "" : " vs " + s.lastEnemy) + "  "
+                                    + (s.lastChange >= 0 ? "+" : "") + money(s.lastChange), s.lastWon ? GOLD : 0xFFE08A7A, null);
+                }
+                String[] names = french ? Campaign.LADDERS_FR : Campaign.LADDERS_EN;
+                String file = null;
+                for (final Campaign.Ladder l : s.ladders) {
+                    String name = l.id < names.length ? names[l.id] : "Ladder " + l.id;
+                    if (l.rung < 0) {
+                        infoRow(name, text("verrouillé", "locked"), 0xFF6F7FA8, null);
+                        continue;
+                    }
+                    final boolean done = l.length > 0 && l.rung >= l.length;
+                    String value = done ? text("terminé", "completed")
+                            : (l.rung + 1) + "/" + l.length + "  " + Campaign.pretty(l.level)
+                                    + (l.prize > 0 ? "  " + money(l.entryFee) + " → " + money(l.prize) : "");
+                    infoRow(name, value, done ? 0xFF9FB4E0 : GOLD, done ? null : new Runnable() {
+                        @Override public void run() { playLadder(l); }
+                    });
+                }
+                if (s.roster.size() > 0) {
+                    StringBuilder sb = new StringBuilder();
+                    for (String m : s.roster) { if (sb.length() > 0) sb.append(", "); sb.append(m); }
+                    infoRow(text("Équipe", "Team roster"), sb.toString(), 0xFF9FB4E0, null);
+                }
+                int first = 0;
+                for (int i = 0; i < rows.size(); i++) if (rows.get(i).click != null) { first = i; break; }
+                select(first);
+            }
+        });
+    }
+
+    private void playLadder(Campaign.Ladder l) {
+        waiting(text("Préparation du match…", "Preparing the match…"));
+        campaign("play\t" + l.id + "\t" + Campaign.hireList(host.gameRoot()), new Answer() {
+            @Override public void got(String answer) {
+                String[] f = answer.trim().split("\t");
+                if (f[0].equals("ok")) {
+                    host.prefs().edit().putBoolean(PREF_CAMPAIGN, true).apply();
+                    dismiss();
+                    host.campaignStarted();
+                    return;
+                }
+                show(Screen.TOUR_HUB);
+                String why = f.length > 1 ? f[1] : "";
+                if (why.equals("funds")) failure(text("Fonds insuffisants", "Not enough funds"),
+                        text("Ce match coûte " + (f.length > 2 ? "$" + f[2] : "plus") + " d'inscription : gagnez d'abord d'autres matchs.",
+                                "This match costs " + (f.length > 2 ? "$" + f[2] : "more") + " to enter: win some other matches first."));
+                else failure(text("Match impossible", "Could not start the match"), text("Le jeu a refusé de le lancer (", "The game refused to start it (") + why + ").");
+            }
+        });
     }
 
     // ---- the server list -------------------------------------------------------------------------
@@ -1048,6 +1306,13 @@ final class ConsoleMenu extends Dialog {
             case PLAYER: case AUDIO: case VIDEO: case GAME: show(Screen.SETTINGS); break;
             case BROWSE: show(Screen.JOIN); break;
             case TUTORIALS: show(Screen.SOLO); break;
+            case TOUR: show(Screen.SOLO); break;
+            case TOUR_NEW: case TOUR_DELETE: show(Screen.TOUR); break;
+            case TOUR_HUB:
+                host.prefs().edit().putBoolean(PREF_CAMPAIGN, false).apply();
+                campaign("close", null);
+                show(Screen.TOUR);
+                break;
             default: show(Screen.MAIN); break;
         }
     }

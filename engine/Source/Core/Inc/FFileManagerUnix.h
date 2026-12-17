@@ -587,6 +587,7 @@ public:
 		}
 		//if( Flags & FILEWRITE_Unbuffered )
 		//	setvbuf( File, 0, _IONBF, 0 );
+		appUnixPathFlushCache();	// the listing taken while looking for it was made before the file existed
 		return new(TEXT("UnixFileWriter"))FArchiveFileWriter(File,Error);
 
 		unguard;
@@ -609,7 +610,9 @@ public:
 		char* Filename = appUnixPath(ansipath);
 		if( EvenReadOnly )
 			chmod(Filename, S_IREAD | S_IWRITE);
-		return(unlink(Filename)==0 || (errno==ENOENT && !RequireExists));
+		UBOOL Removed = unlink(Filename)==0 || (errno==ENOENT && !RequireExists);
+		appUnixPathFlushCache();
+		return Removed;
 		unguard;
 	}
     // gam ---
