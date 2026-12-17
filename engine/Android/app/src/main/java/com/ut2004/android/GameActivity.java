@@ -159,6 +159,23 @@ public class GameActivity extends SDLActivity {
         @Override public void run() { if (chord != null) chord.flush(); }
     };
 
+    static final String PREF_RENDER_SCALE = "renderScale";   // percent of the screen's size the game draws at (100: native)
+
+    /** The game draws fewer pixels than the screen has (Android stretches them): faster on a weak GPU. Taken at each start. */
+    private void applyRenderScale() {
+        try {
+            int percent = launcherPrefs().getInt(PREF_RENDER_SCALE, 100);
+            if (percent >= 100 || percent < 30 || mSurface == null) return;
+            android.util.DisplayMetrics m = new android.util.DisplayMetrics();
+            getWindowManager().getDefaultDisplay().getRealMetrics(m);
+            int w = Math.max(320, m.widthPixels * percent / 100), h = Math.max(180, m.heightPixels * percent / 100);
+            mSurface.getHolder().setFixedSize(w, h);
+            Log.i(TAG, "render size: " + w + "x" + h + " (" + percent + "% of " + m.widthPixels + "x" + m.heightPixels + ")");
+        } catch (Throwable t) {
+            Log.w(TAG, "render scale", t);
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         // Must run before super.onCreate(): super.onCreate() spins up the SDL thread that calls
@@ -176,6 +193,7 @@ public class GameActivity extends SDLActivity {
             Log.e(TAG, "bridge not loaded; the engine will not find its data at " + dataRoot);
         }
         super.onCreate(savedInstanceState);
+        applyRenderScale();
 
         // Keep the screen awake during play: a match can run for long stretches with no touch input
         // (spectating, watching bots). FLAG_KEEP_SCREEN_ON while this activity is foreground; cleared

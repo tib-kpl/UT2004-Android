@@ -185,10 +185,16 @@ std::string Call( FContext& C, UObject* O, const TCHAR* Name, const std::string&
 
 // ---- the campaign -------------------------------------------------------------------------------------
 
-std::string ProfileFolderPattern() { return "../Saves/*.uvx"; }
+std::string ProfileFolderPattern() { return "../Saves/SP_*.uvx"; }
+std::string Pk( const std::string& Name ) { return "SP_" + Name; }   // the package (file) of a profile
 
 std::string ListProfiles()
 {
+	// Profiles this menu made before it used the official names (<name>.uvx): renamed to SP_<name>.uvx.
+	TArray<FString> Old = GFileManager->FindFiles( TEXT("../Saves/*.uvx"), 1, 0 );
+	for( INT i = 0; i < Old.Num(); i++ )
+		if( Old(i).Left( 3 ) != TEXT("SP_") )
+			GFileManager->Move( *( FString( TEXT("../Saves/SP_") ) + Old(i) ), *( FString( TEXT("../Saves/") ) + Old(i) ) );
 	std::string Out;
 	TArray<FString> Files = GFileManager->FindFiles( *Wide( ProfileFolderPattern() ), 1, 0 );
 	for( INT i = 0; i < Files.Num(); i++ )
@@ -196,14 +202,14 @@ std::string ListProfiles()
 		FString Name = Files(i);
 		INT Dot = Name.InStr( TEXT("."), 1 );
 		if( Dot > 0 ) Name = Name.Left( Dot );
-		Out += Narrow( Name ) + "\n";
+		Out += Narrow( Name.Mid( 3 ) ) + "\n";
 	}
 	return Out;
 }
 
 UObject* LoadProfile( FContext& C, const std::string& Name )
 {
-	Call( C, C.Game, TEXT("LoadDataObject"), "@profileclass", "GameProfile", Name );
+	Call( C, C.Game, TEXT("LoadDataObject"), "@profileclass", "GameProfile", Pk( Name ) );
 	return GLastObject;
 }
 
@@ -353,13 +359,13 @@ std::string AndroidCampaignRequest( APlayerController* PC, const std::string& Re
 	{
 		UObject* GP = LoadProfile( C, A[1] );
 		if( !GP ) return "error\tnot found\n";
-		MakeCurrent( C, GP, A[1], false );
+		MakeCurrent( C, GP, Pk( A[1] ), false );
 		return Status( C );
 	}
 	if( Verb == "delete" && A.size() >= 2 )
 	{
-		Call( C, C.Game, TEXT("DeleteDataObject"), "@profileclass", "GameProfile", A[1] );
-		if( C.Game->CurrentGameProfile && GetProp( C.Game->CurrentGameProfile, TEXT("PackageName") ) == A[1] ) C.Game->CurrentGameProfile = NULL;
+		Call( C, C.Game, TEXT("DeleteDataObject"), "@profileclass", "GameProfile", Pk( A[1] ) );
+		if( C.Game->CurrentGameProfile && GetProp( C.Game->CurrentGameProfile, TEXT("PackageName") ) == Pk( A[1] ) ) C.Game->CurrentGameProfile = NULL;
 		return "ok\n";
 	}
 	if( Verb == "close" )
@@ -371,7 +377,7 @@ std::string AndroidCampaignRequest( APlayerController* PC, const std::string& Re
 	{
 		// name, team, difficulty, character, symbol
 		if( LoadProfile( C, A[1] ) ) return "error\texists\n";
-		Call( C, C.Game, TEXT("CreateDataObject"), "@profileclass", "GameProfile", A[1] );
+		Call( C, C.Game, TEXT("CreateDataObject"), "@profileclass", "GameProfile", Pk( A[1] ) );
 		UObject* GP = GLastObject;
 		if( !GP ) return "error\tcannot create\n";
 		SetProp( GP, TEXT("PlayerName"), A[1] );
@@ -379,9 +385,9 @@ std::string AndroidCampaignRequest( APlayerController* PC, const std::string& Re
 		SetProp( GP, TEXT("BaseDifficulty"), A[3] );
 		SetProp( GP, TEXT("PlayerCharacter"), A[4] );
 		SetProp( GP, TEXT("TeamSymbolName"), A[5] );
-		MakeCurrent( C, GP, A[1], true );
+		MakeCurrent( C, GP, Pk( A[1] ), true );
 		SetProp( GP, TEXT("bInLadderGame"), "True" );
-		std::string Saved = Call( C, C.Game, TEXT("SavePackage"), A[1] );
+		std::string Saved = Call( C, C.Game, TEXT("SavePackage"), Pk( A[1] ) );
 		debugf( TEXT("Campaign: profile %s saved: %s"), *Wide( A[1] ), *Wide( Saved ) );
 		return Status( C );
 	}

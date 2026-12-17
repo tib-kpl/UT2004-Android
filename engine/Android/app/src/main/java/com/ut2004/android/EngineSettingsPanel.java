@@ -51,6 +51,21 @@ final class EngineSettingsPanel extends ContextWrapper {
     }
 
     private void display() {
+        menu.section(text("Résolution", "Resolution"));
+        final int[] percents = {100, 85, 75, 66, 50};
+        int current = prefs.getInt(GameActivity.PREF_RENDER_SCALE, 100), at = 0;
+        for (int i = 0; i < percents.length; i++) if (percents[i] == current) at = i;
+        android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+        ((android.view.WindowManager) getSystemService(android.content.Context.WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(dm);
+        String[] names = new String[percents.length];
+        for (int i = 0; i < percents.length; i++)
+            names[i] = percents[i] + " %  (" + (dm.widthPixels * percents[i] / 100) + "×" + (dm.heightPixels * percents[i] / 100) + ")";
+        menu.choice(text("Résolution du jeu", "Game resolution"), names, at, 0,
+                index -> prefs.edit().putInt(GameActivity.PREF_RENDER_SCALE, percents[index]).apply());
+        menu.note(text("Le jeu dessine moins de pixels et Android étire l'image sur l'écran : plus fluide sur une console faible, un peu moins net. "
+                        + "Prend effet au prochain lancement du jeu.",
+                "The game draws fewer pixels and Android stretches the picture to the screen: smoother on a weak console, a little less sharp. "
+                        + "Takes effect the next time the game starts."));
         menu.section(text("Performances", "Performance"));
         boolean on = prefs.getBoolean(FpsOverlay.PREF_ENABLED, false);
         menu.choice(text("Afficher les FPS", "Show FPS"), new String[]{text("Non", "No"), text("Oui", "Yes")},

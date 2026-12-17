@@ -751,6 +751,7 @@ final class ConsoleMenu extends Dialog {
                         @Override public void run() { playLadder(l); }
                     });
                 }
+                final int replayFrom = rows.size();      // the replay rows start here: the focus goes to the next match before them
                 for (final Campaign.Ladder l : replayable) {
                     String name = l.id < names.length ? names[l.id] : "Ladder " + l.id;
                     infoRow(text("Rejouer : ", "Replay: ") + name, text("matchs déjà gagnés", "matches already won"), 0xFF9FB4E0, new Runnable() {
@@ -762,8 +763,11 @@ final class ConsoleMenu extends Dialog {
                     for (String m : s.roster) { if (sb.length() > 0) sb.append(", "); sb.append(m); }
                     infoRow(text("Équipe", "Team roster"), sb.toString(), 0xFF9FB4E0, null);
                 }
-                int first = 0;
-                for (int i = 0; i < rows.size(); i++) if (rows.get(i).click != null) { first = i; break; }
+                // The focus: the first open ladder (the next match); the replay rows only when nothing else is open.
+                int first = -1;
+                for (int i = 0; i < replayFrom && first < 0; i++) if (rows.get(i).click != null) first = i;
+                if (first < 0) for (int i = replayFrom; i < rows.size(); i++) if (rows.get(i).click != null) { first = i; break; }
+                if (first < 0) first = 0;
                 select(first);
             }
         });
