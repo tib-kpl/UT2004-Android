@@ -161,6 +161,7 @@ final class ConsoleMenu extends Dialog {
         window.setAttributes(a);
 
         FrameLayout frame = new FrameLayout(activity);
+        frameRef = frame;
 
         // The picture of the chosen map fills the screen (blurred on Android 12 and later) ...
         shotBack = backdropView();
@@ -636,6 +637,75 @@ final class ConsoleMenu extends Dialog {
 
     private String money(int v) { return "$" + v; }
 
+    private FrameLayout frameRef;
+
+    /** What each ladder was like the last time the hub was shown ("L" locked, "O" open, "D" done), per profile: the changes are announced. */
+    private void announceChanges(Campaign.State s) {
+        String key = "tourSeen_" + s.name;
+        String before = host.prefs().getString(key, null);
+        boolean first = before == null;
+        if (first) before = "";
+        StringBuilder now = new StringBuilder();
+        List<String> news = new ArrayList<String>();
+        String[] names = french ? Campaign.LADDERS_FR : Campaign.LADDERS_EN;
+        for (Campaign.Ladder l : s.ladders) {
+            char c = l.rung < 0 ? 'L' : (l.length > 0 && l.rung >= l.length) ? 'D' : 'O';
+            now.append(l.id).append(c).append(';');
+            if (first) continue;
+            char was = 'L';
+            for (String part : before.split(";")) if (part.startsWith(l.id + "") && part.length() == (l.id + "").length() + 1) was = part.charAt(part.length() - 1);
+            String name = l.id < names.length ? names[l.id] : "Ladder " + l.id;
+            if (was == 'L' && c != 'L') news.add(text("NOUVEAU : ", "NEW: ") + name + text(" débloqué", " unlocked"));
+            else if (was == 'O' && c == 'D') news.add(name + text(" terminé", " completed"));
+        }
+        host.prefs().edit().putString(key, now.toString()).apply();
+        if (!news.isEmpty()) banner(news);
+    }
+
+    /** A gold banner that pops in, stays a few seconds and leaves. */
+    private void banner(List<String> lines) {
+        if (frameRef == null) return;
+        final android.widget.LinearLayout box = new android.widget.LinearLayout(activity);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(dp(36), dp(18), dp(36), dp(18));
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(0xEE0B1A3F);
+        bg.setStroke(dp(3), GOLD);
+        bg.setCornerRadius(dp(12));
+        box.setBackground(bg);
+        for (String line : lines) {
+            TextView t = new TextView(activity);
+            t.setText(line);
+            t.setTextColor(GOLD);
+            t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 26);
+            t.setTypeface(null, android.graphics.Typeface.BOLD);
+            t.setGravity(Gravity.CENTER);
+            box.addView(t);
+        }
+        frameRef.addView(box, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER_HORIZONTAL | Gravity.TOP));
+        ((FrameLayout.LayoutParams) box.getLayoutParams()).topMargin = dp(120);
+        box.setAlpha(0f);
+        box.setScaleX(0.5f);
+        box.setScaleY(0.5f);
+        box.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(450L)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(2.2f)).start();
+        // a gold pulse while it stays
+        android.animation.ObjectAnimator pulse = android.animation.ObjectAnimator.ofFloat(box, "scaleX", 1f, 1.05f, 1f);
+        pulse.setStartDelay(700L);
+        pulse.setDuration(700L);
+        pulse.setRepeatCount(3);
+        pulse.start();
+        box.postDelayed(new Runnable() {
+            @Override public void run() {
+                box.animate().alpha(0f).translationY(-dp(40)).setDuration(500L).withEndAction(new Runnable() {
+                    @Override public void run() { if (frameRef != null) frameRef.removeView(box); }
+                }).start();
+            }
+        }, 4800L);
+    }
+
     /** Where the player stands, the last match, and a row per ladder: the unlocked ones play their next match. */
     private void buildTourHub() {
         title.setText(text("TOURNOI", "TOURNAMENT"));
@@ -651,6 +721,7 @@ final class ConsoleMenu extends Dialog {
                     show(Screen.TOUR);
                     return;
                 }
+                announceChanges(s);
                 infoRow(s.name + " — " + s.team, text("Fonds ", "Funds ") + money(s.balance), GOLD, null);
                 infoRow(s.difficulty >= 0 && s.difficulty < Campaign.DIFFICULTIES_FR.length
                                 ? (french ? Campaign.DIFFICULTIES_FR : Campaign.DIFFICULTIES_EN)[s.difficulty] : "" + s.difficulty,
